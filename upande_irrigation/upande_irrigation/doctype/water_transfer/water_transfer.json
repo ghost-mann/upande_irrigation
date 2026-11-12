@@ -89,6 +89,14 @@
    "width": null
   },
   {
+   "fieldname": "farm",
+   "fieldtype": "Link",
+   "label": "Farm",
+   "options": "Farm",
+   "in_list_view": 1,
+   "in_standard_filter": 1
+  },
+  {
    "alignment": null,
    "allow_bulk_edit": 0,
    "allow_in_quick_entry": 0,

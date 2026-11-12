@@ -23,7 +23,12 @@
   "rest_dates",
   "section_break_meta",
   "installation_date",
-  "notes"
+  "notes",
+  "section_break_override",
+  "manual_state",
+  "column_break_override",
+  "manual_state_set_at",
+  "manual_state_set_by"
  ],
  "fields": [
   {
@@ -40,7 +45,7 @@
    "options": "Section pump\nReservoir intake",
    "default": "Section pump",
    "in_list_view": 1,
-   "description": "Section pump: drives one section's shifts. Reservoir intake: the river pump that fills the reservoir \u2014 its flow \u00d7 run-window hours is the reservoir's daily refill"
+   "description": "Section pump: drives one section's shifts. Reservoir intake: the river pump that fills the reservoir — its flow × run-window hours is the reservoir's daily refill"
   },
   {
    "fieldname": "water_source",
@@ -75,10 +80,10 @@
   {
    "fieldname": "pump_flow_rate_m3_per_hr",
    "fieldtype": "Float",
-   "label": "Pump Flow Rate (m\u00b3/hr)",
+   "label": "Pump Flow Rate (m³/hr)",
    "default": "25.0",
    "precision": "2",
-   "description": "How many m\u00b3 the pump delivers per hour at full operation"
+   "description": "How many m³ the pump delivers per hour at full operation"
   },
   {
    "fieldname": "pump_kwh_per_hr",
@@ -95,7 +100,7 @@
   {
    "fieldname": "water_target_m3_per_week",
    "fieldtype": "Float",
-   "label": "Water Budget (m\u00b3/week)",
+   "label": "Water Budget (m³/week)",
    "default": "3500.0",
    "precision": "2",
    "description": "Maximum water this section should use per week. Flagged when exceeded."
@@ -138,6 +143,37 @@
    "fieldname": "notes",
    "fieldtype": "Small Text",
    "label": "Notes"
+  },
+  {
+   "fieldname": "section_break_override",
+   "fieldtype": "Section Break",
+   "label": "Operator override",
+   "collapsible": 1
+  },
+  {
+   "fieldname": "manual_state",
+   "fieldtype": "Select",
+   "label": "Manual State",
+   "options": "Auto\nForced On\nForced Off",
+   "default": "Auto",
+   "description": "Set from the Water flow view. Overrides the run sheet's schedule until reset to Auto."
+  },
+  {
+   "fieldname": "column_break_override",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "manual_state_set_at",
+   "fieldtype": "Datetime",
+   "label": "Set At",
+   "read_only": 1
+  },
+  {
+   "fieldname": "manual_state_set_by",
+   "fieldtype": "Link",
+   "label": "Set By",
+   "options": "User",
+   "read_only": 1
   }
  ],
  "index_web_pages_for_search": 1,
