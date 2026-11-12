@@ -245,4 +245,120 @@ def fetch(farm=None):
 		                 "area_ha": round(sum(b["area_ha"] for b in blist), 2), "pump": pump, "blocks": blist})
 	sections.sort(key=lambda s: (s["source"] != "River", _natural(s["label"])))
 	out["sections"] = sections
+	out["reservoir"] = _reservoir(farm, farms, sections)
+	out["records"] = _records(farm, sections, out["valves"])
 	return out
+
+
+# ── reservoir inflow ────────────────────────────────────────────────────────
+
+def _wt_by_day(farm, farms):
+	rows = frappe.db.sql(
+		"""SELECT date, SUM(water_used) AS m3 FROM `tabWater Transfer`
+		   WHERE docstatus < 2 AND (farm = %(farm)s OR (%(single)s AND IFNULL(farm, '') = ''))
+		   GROUP BY date ORDER BY date DESC LIMIT 1""",
+		{"farm": farm, "single": 1 if farms == [farm] else 0}, as_dict=True)
+	return rows[0] if rows else None
+
+
+def _rpr_by_day(farm):
+	rows = frappe.db.sql(
+		"""SELECT date, SUM(volume_of_water_used_m3) AS m3 FROM `tabReservoir Pumping Record`
+		   WHERE docstatus < 2 AND farm = %s GROUP BY date ORDER BY date DESC LIMIT 1""", farm, as_dict=True)
+	return rows[0] if rows else None
+
+
+def _reservoir(farm, farms, sections):
+	"""The day's inflow: Water Transfer, else Reservoir Pumping Record — never both,
+	they record the same water. With nothing today, the most recent day either has."""
+	wt, rpr = _wt_by_day(farm, farms), _rpr_by_day(farm)
+	pick = None
+	if wt and (not rpr or wt.date >= rpr.date):
+		pick = (wt, "Water Transfer")
+	elif rpr:
+		pick = (rpr, "Reservoir Pumping Record")
+	draw = sum(s["pump"]["flow"] for s in sections if s["source"] == "Reservoir" and s["pump"]["running"])
+	return {
+		"inflow_m3": float(pick[0].m3 or 0) if pick else None,
+		"inflow_source": pick[1] if pick else None,
+		"inflow_date": str(pick[0].date) if pick else None,
+		"draw_m3_hr": round(draw, 2),
+	}
+
+
+# ── linked records: the latest row per doctype per node ─────────────────────
+
+def _n(v, places=0):
+	return f"{frappe.utils.flt(v, places):,.{places}f}"
+
+
+def _latest(doctype, key, filters, fields, order_by, summary, date_field="date"):
+	"""{key value: Rec} — one query for the doctype, newest per key."""
+	out = {}
+	for r in frappe.get_all(doctype, filters=filters, fields=["name", *fields], order_by=order_by, limit_page_length=0):
+		k = r.get(key) if key else "_"
+		if k in out:
+			continue
+		out[k] = {"name": r.name, "date": str(r.get(date_field) or "")[:16], "summary": summary(r)}
+	return out
+
+
+def _records(farm, sections, valves):
+	secs = [s["name"] for s in sections] or [""]
+	blocks = [b["name"] for s in sections for b in s["blocks"]] or [""]
+	vnames = list(valves) or [""]
+	farm_recs = {}
+	wt = _latest("Water Transfer", None, {"farm": farm, "docstatus": ["<", 2]}, ["date", "water_used", "electricity_used"], "date desc, creation desc",
+	             lambda r: f"{_n(r.water_used)} m³ · {_n(r.electricity_used)} kWh")
+	rp = _latest("Reservoir Pumping Record", None, {"farm": farm, "docstatus": ["<", 2]}, ["date", "volume_of_water_used_m3", "total_hours"], "date desc, creation desc",
+	             lambda r: f"{_n(r.volume_of_water_used_m3)} m³ in · {_n(r.total_hours, 1)} h")
+	wr = _latest("Weather Reading", None, {"farm": farm}, ["date", "rainfall_mm", "pan_depth_mm"], "date desc",
+	             lambda r: f"rain {_n(r.rainfall_mm, 1)} mm · pan {_n(r.pan_depth_mm, 1)} mm")
+	rs = _latest("Irrigation Run Sheet", None, {"farm": farm}, ["date", "status", "summary"], "date desc",
+	             lambda r: f"{r.status or 'Draft'}" + (f" · {r.summary.splitlines()[0][:60]}" if r.summary else ""))
+	sr = _latest("Irrigation Scheduler Run", None, {}, ["run_started_at", "status", "triggered_by"], "creation desc",
+	             lambda r: f"{r.status} · {r.triggered_by or ''}".strip(" ·"), date_field="run_started_at")
+	for dt, rec in (("Reservoir Pumping Record", rp), ("Water Transfer", wt), ("Weather Reading", wr),
+	                ("Irrigation Run Sheet", rs), ("Irrigation Scheduler Run", sr)):
+		if rec:
+			farm_recs[dt] = rec["_"]
+
+	section_recs = {s: {} for s in secs if s}
+	for dt, rec in (
+		("Water Meter Reading", _latest("Water Meter Reading", "irrigation_section", {"irrigation_section": ["in", secs], "docstatus": ["<", 2]},
+		                                ["irrigation_section", "date", "units_used"], "date desc, creation desc", lambda r: f"{_n(r.units_used)} m³ since last")),
+		("Electricity Meter Reading", _latest("Electricity Meter Reading", "irrigation_section", {"irrigation_section": ["in", secs], "docstatus": ["<", 2]},
+		                                      ["irrigation_section", "date", "units_used"], "date desc, creation desc", lambda r: f"{_n(r.units_used)} kWh since last")),
+		("Irrigation Pump Profile", _latest("Irrigation Pump Profile", "irrigation_section", {"farm": farm, "irrigation_section": ["in", secs]},
+		                                    ["irrigation_section", "modified", "pump_flow_rate_m3_per_hr", "water_target_m3_per_week"], "modified desc",
+		                                    lambda r: f"{_n(r.pump_flow_rate_m3_per_hr)} m³/h · target {_n(r.water_target_m3_per_week)} m³/wk", date_field="modified")),
+	):
+		for k, v in rec.items():
+			section_recs.setdefault(k, {})[dt] = v
+
+	block_recs = {b: {} for b in blocks if b}
+	for dt, rec in (
+		("Irrigation Block Balance", _latest("Irrigation Block Balance", "block", {"block": ["in", blocks]}, ["block", "date", "depletion_mm", "raw_mm"],
+		                                     "date desc", lambda r: f"depletion {_n(r.depletion_mm, 1)} of {_n(r.raw_mm, 1)} mm")),
+		("Irrometer Reading", _latest("Irrometer Reading", "irrigation_block", {"irrigation_block": ["in", blocks]},
+		                              ["irrigation_block", "date", "irrometer_1ft_reading", "irrometer_2ft_reading", "parent"], "date desc, creation desc",
+		                              lambda r: f"30 cm {_n(r.irrometer_1ft_reading)} cb · 60 cm {_n(r.irrometer_2ft_reading)} cb")),
+		("Irrigation Block Profile", _latest("Irrigation Block Profile", "block", {"block": ["in", blocks]}, ["block", "modified", "soil_texture", "raw_mm"],
+		                                     "modified desc", lambda r: f"{r.soil_texture or 'default soil'} · RAW {_n(r.raw_mm, 1)} mm", date_field="modified")),
+		("Valve Event", _latest("Valve Event", "block", {"block": ["in", blocks]}, ["block", "at", "to_state", "source"], "at desc",
+		                        lambda r: f"{r.to_state} · {r.source}", date_field="at")),
+	):
+		for k, v in rec.items():
+			block_recs.setdefault(k, {})[dt] = v
+
+	valve_recs = {v: {} for v in vnames if v}
+	for dt, rec in (
+		("Valve Event", _latest("Valve Event", "valve", {"valve": ["in", vnames]}, ["valve", "at", "to_state", "source"], "at desc",
+		                        lambda r: f"{r.to_state} · {r.source}", date_field="at")),
+		("Tank And Valve", _latest("Tank And Valve", "name", {"name": ["in", vnames]}, ["manual_state", "modified"], "modified desc",
+		                           lambda r: f"{r.manual_state or 'Auto'}", date_field="modified")),
+	):
+		for k, v in rec.items():
+			valve_recs.setdefault(k, {})[dt] = v
+
+	return {"farm": farm_recs, "section": section_recs, "block": block_recs, "valve": valve_recs}
