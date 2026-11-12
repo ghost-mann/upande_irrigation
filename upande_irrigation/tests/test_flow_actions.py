@@ -82,4 +82,6 @@ class TestFlowActions(NoCommit, FrappeTestCase):
 			flow.log_irrometer(self.block, 30, None, "2026-11-12")
 
 	def test_water_transfer_has_farm_field(self):
-		self.assertEqual(frappe.get_meta("Water Transfer").get_field("farm").options, "Farm")
+		field = frappe.get_meta("Water Transfer").get_field("farm")
+		self.assertEqual(field.options, "Farm")
+		self.assertEqual(field.allow_on_submit, 1)  # submitted rows from before the field must still be assignable

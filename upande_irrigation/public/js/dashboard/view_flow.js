@@ -408,7 +408,14 @@ ${pagehead("Water flow", "Farm", "River, reservoir, pumps, valves and every bloc
 			<div class="wf-bulk"><button type="button" class="btn ghost" data-tm="${this.esc(b.name)}">Tensiometer details</button></div>
 			<div class="wf-scroll">${this.records("block", b.name, "Block records")}</div>`;
 		}
+		// Keep the list where the operator scrolled it, unless they moved to another node.
+		const key = JSON.stringify(this.view);
+		const oldScroll = host.querySelector(".wf-scroll");
+		const keep = this.panelKey === key && oldScroll ? oldScroll.scrollTop : 0;
+		this.panelKey = key;
 		host.innerHTML = h;
+		const sc = host.querySelector(".wf-scroll");
+		if (sc && keep) sc.scrollTop = keep;
 		this.bindPanel(host);
 	},
 
@@ -475,6 +482,15 @@ ${pagehead("Water flow", "Farm", "River, reservoir, pumps, valves and every bloc
 	},
 	fillPop() {
 		const { kind, key } = this.popFor;
+		// A poll re-renders the popup: keep whatever the operator was typing.
+		const typed = {};
+		const oldForm = this.pop.querySelector(".wf-log");
+		if (oldForm && !oldForm.hidden) {
+			this.popFor.logOpen = true;
+			typed.d30 = oldForm.d30.value;
+			typed.d60 = oldForm.d60.value;
+			typed.focus = document.activeElement && oldForm.contains(document.activeElement) ? document.activeElement.name : null;
+		}
 		const m = this.model;
 		const can = m.can_control;
 		let h = '<button type="button" class="wf-x" aria-label="Close">×</button>';
@@ -538,7 +554,13 @@ ${pagehead("Water flow", "Farm", "River, reservoir, pumps, valves and every bloc
 		this.pop.querySelectorAll("[data-vmode]").forEach((b) => b.addEventListener("click", () => this.setValve(b.getAttribute("data-v"), b.getAttribute("data-vmode"))));
 		const lo = this.pop.querySelector("[data-logopen]");
 		const form = this.pop.querySelector(".wf-log");
+		if (form && (typed.d30 || typed.d60)) {
+			form.d30.value = typed.d30 || "";
+			form.d60.value = typed.d60 || "";
+		}
+		if (form && typed.focus) form[typed.focus].focus();
 		if (lo && form) lo.addEventListener("click", () => {
+			this.popFor.logOpen = true;
 			form.hidden = false;
 			lo.hidden = true;
 			form.querySelector("input").focus();

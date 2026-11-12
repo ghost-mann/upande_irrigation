@@ -133,6 +133,35 @@ class TestFlowFetch(NoCommit, FrappeTestCase):
 		                          GROUP BY farm ORDER BY n DESC, farm ASC""", as_dict=True)
 		self.assertEqual(flow.fetch()["farm"], counts[0].farm)
 
+	def test_overnight_cycle_on_yesterdays_sheet_runs_the_pump(self):
+		sec = make_warehouse("_Test FL 70HA_SECTION", is_group=1, farm=FARM)
+		blk = make_warehouse("_FL WESA BLK 1", parent=sec, farm=FARM)
+		frappe.get_doc({"doctype": "Irrigation Block Profile", "block": blk, "area_ha": 2, "tree_count": 500}).insert(ignore_permissions=True)
+		frappe.get_doc({"doctype": "Irrigation Pump Profile", "farm": FARM, "irrigation_section": sec, "pump_name": "_FL Night Pump",
+		                "pump_flow_rate_m3_per_hr": 30}).insert(ignore_permissions=True)
+		now = frappe.utils.now_datetime()
+		frappe.get_doc({"doctype": "Irrigation Run Sheet", "farm": FARM, "date": now.date() - datetime.timedelta(days=1), "runs": [
+			{"shift": "_FL - SHIFT N", "section": sec, "pump": "_FL Night Pump", "status": "Planned",
+			 "planned_start": now - datetime.timedelta(hours=10), "planned_end": now + datetime.timedelta(hours=1), "planned_hours": 11}]}
+		).insert(ignore_permissions=True)
+		self.assertTrue(self.section(self.data(), sec)["pump"]["scheduled"])
+
+	def test_latest_balance_is_one_row_per_block(self):
+		frappe.get_doc({"doctype": "Irrigation Block Balance", "block": self.b[0], "farm": FARM,
+		                "date": frappe.utils.add_days(frappe.utils.today(), -30), "depletion_mm": 5, "raw_mm": 38}).insert(ignore_permissions=True)
+		rows = flow._latest_balance([self.b[0], self.b[1]])
+		self.assertEqual(list(rows), [self.b[0]])
+		self.assertEqual(rows[self.b[0]].depletion_mm, 21)
+
+	def test_balance_has_block_date_index(self):
+		# the newest-row-per-block query runs on every 30 s poll over an ever-growing table
+		self.assertTrue(frappe.db.has_index("tabIrrigation Block Balance", "block_date_index"))
+
+	def test_tension_rows_are_limited_in_sql(self):
+		rows = flow._recent_tension([self.b[0]])
+		self.assertEqual(len(rows[self.b[0]]), 7)
+		self.assertEqual(rows[self.b[0]][0].irrometer_1ft_reading, 17)
+
 	def test_can_control_false_for_agriculture_user(self):
 		frappe.set_user(make_user("_fl_viewer@example.com", ["Agriculture User"]))
 		self.assertFalse(flow.fetch(FARM)["can_control"])

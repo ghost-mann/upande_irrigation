@@ -46,6 +46,14 @@ def after_migrate():
 	ensure_desktop_icon()
 	remove_legacy_desk()
 	sync_desktop_layouts()
+	ensure_indexes()
+
+
+def ensure_indexes():
+	"""Indexes the Water flow poll relies on: the newest balance row per block."""
+	from upande_irrigation.upande_irrigation.doctype.irrigation_block_balance.irrigation_block_balance import on_doctype_update
+
+	on_doctype_update()
 
 
 def ensure_navigation_block():

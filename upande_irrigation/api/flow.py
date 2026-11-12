@@ -114,6 +114,35 @@ def _farms():
 	return sorted(set(frappe.get_all("Irrigation Block Profile", filters={"is_active": 1, "farm": ["is", "set"]}, pluck="farm")))
 
 
+def _recent_tension(blocks):
+	"""{block: [rows newest first]} — at most TREND_LEN read rows per block, cut in SQL
+	(the table only grows). A 0 at 1 ft is an unread NOT NULL Float, not a reading."""
+	if not blocks:
+		return {}
+	rows = frappe.db.sql(
+		"""SELECT irrigation_block, date, irrometer_1ft_reading, irrometer_2ft_reading, status, parent, name FROM (
+		     SELECT ir.*, ROW_NUMBER() OVER (PARTITION BY irrigation_block ORDER BY date DESC, creation DESC) AS rn
+		     FROM `tabIrrometer Reading` ir
+		     WHERE irrigation_block IN %(blocks)s AND IFNULL(irrometer_1ft_reading, 0) > 0) x
+		   WHERE rn <= %(n)s ORDER BY irrigation_block, rn""",
+		{"blocks": tuple(blocks), "n": TREND_LEN}, as_dict=True)
+	out = {}
+	for r in rows:
+		out.setdefault(r.irrigation_block, []).append(r)
+	return out
+
+
+def _latest_balance(blocks):
+	"""{block: newest Irrigation Block Balance row}, picked in SQL."""
+	if not blocks:
+		return {}
+	rows = frappe.db.sql(
+		"""SELECT b.name, b.block, b.date, b.depletion_mm, b.raw_mm FROM `tabIrrigation Block Balance` b
+		   JOIN (SELECT block, MAX(date) AS d FROM `tabIrrigation Block Balance` WHERE block IN %(blocks)s GROUP BY block) m
+		     ON m.block = b.block AND m.d = b.date""", {"blocks": tuple(blocks)}, as_dict=True)
+	return {r.block: r for r in rows}
+
+
 def _default_farm():
 	"""With no farm chosen, the farm with the most active block profiles."""
 	rows = frappe.db.sql("""SELECT farm, COUNT(*) n FROM `tabIrrigation Block Profile`
@@ -176,15 +205,19 @@ def fetch(farm=None):
 	windows = {p.name: R.windows_for_date(today, win_rows.get(p.name, []), p.rest_dates) for p in pumps}
 	section_pump = {p.irrigation_section: p for p in pumps if p.pump_role != INTAKE and p.irrigation_section}
 	intake = next((p for p in pumps if p.pump_role == INTAKE), None)
+	# a window opened yesterday may run past midnight into now
+	carried = {p.name: [w for w in R.windows_for_date(today - datetime.timedelta(days=1), win_rows.get(p.name, []), p.rest_dates) if w[1] > now]
+	           for p in pumps}
 	if intake:
-		out["intake"] = _pump(intake, any(a <= now <= b for a, b in windows[intake.name]), windows[intake.name])
+		live = any(a <= now <= b for a, b in windows[intake.name] + carried[intake.name])
+		out["intake"] = _pump(intake, live, windows[intake.name])
 
 	# today's runs, mapped to blocks through the shift mapping
 	runs = frappe.db.sql(
-		"""SELECT r.shift, r.section, r.status, r.planned_start, r.planned_end
+		"""SELECT r.shift, r.section, r.status, r.planned_start, r.planned_end, rs.date AS sheet_date
 		   FROM `tabIrrigation Run` r JOIN `tabIrrigation Run Sheet` rs ON rs.name = r.parent
-		   WHERE r.parenttype = 'Irrigation Run Sheet' AND rs.farm = %s AND rs.date = %s
-		   ORDER BY r.planned_start""", (farm, today), as_dict=True)
+		   WHERE r.parenttype = 'Irrigation Run Sheet' AND rs.farm = %s AND rs.date BETWEEN %s AND %s
+		   ORDER BY r.planned_start""", (farm, today - datetime.timedelta(days=1), today), as_dict=True)
 	members = {}
 	for r in frappe.get_all("Irrigation Shift Block", filters={"parenttype": "Irrigation Scheduler", "is_active": 1,
 	                        "block": ["in", blocks or [""]]}, fields=["shift", "block"], limit_page_length=0):
@@ -194,26 +227,15 @@ def fetch(farm=None):
 		live = bool(_run_live(r, now))
 		if live:
 			live_sections.add(r.section)
+		elif r.sheet_date != today:
+			continue  # yesterday's sheet only matters for a cycle still running past midnight
 		row = {"shift": r.shift, "start": str(r.planned_start or ""), "end": str(r.planned_end or ""), "status": r.status, "live": live}
 		for b in members.get(r.shift, []):
 			runs_of.setdefault(b, []).append(row)
 
 	# tensiometers: newest first per block, last TREND_LEN rows
-	tension = {}
-	for r in frappe.get_all("Irrometer Reading", filters={"irrigation_block": ["in", blocks or [""]]},
-	                        fields=["irrigation_block", "date", "irrometer_1ft_reading", "irrometer_2ft_reading", "status"],
-	                        order_by="date desc, creation desc", limit_page_length=0):
-		if float(r.irrometer_1ft_reading or 0) <= 0:  # NOT NULL Float: 0 means not read
-			continue
-		lst = tension.setdefault(r.irrigation_block, [])
-		if len(lst) < TREND_LEN:
-			lst.append(r)
-
-	# balance: latest row per block
-	balance = {}
-	for r in frappe.get_all("Irrigation Block Balance", filters={"block": ["in", blocks or [""]]},
-	                        fields=["block", "date", "depletion_mm", "raw_mm"], order_by="date desc", limit_page_length=0):
-		balance.setdefault(r.block, r)
+	tension = _recent_tension(blocks)
+	balance = _latest_balance(blocks)
 
 	# valves
 	vstate = V.list_states(farm)
@@ -253,7 +275,7 @@ def fetch(farm=None):
 	sections.sort(key=lambda s: (s["source"] != "River", _natural(s["label"])))
 	out["sections"] = sections
 	out["reservoir"] = _reservoir(farm, farms, sections)
-	out["records"] = _records(farm, sections, out["valves"])
+	out["records"] = _records(farm, sections, out["valves"], balance, tension)
 	return out
 
 
@@ -300,9 +322,20 @@ def _n(v, places=0):
 
 
 def _latest(doctype, key, filters, fields, order_by, summary, date_field="date"):
-	"""{key value: Rec} — one query for the doctype, newest per key."""
+	"""{key value: Rec} — the newest row per key. One query for the doctype; with no
+	key only the newest row is read, with a key only rows on each key's newest
+	date (the tables only grow, and this runs on every 30 s poll)."""
 	out = {}
-	for r in frappe.get_all(doctype, filters=filters, fields=["name", *fields], order_by=order_by, limit_page_length=0):
+	if key:
+		newest = {}
+		for r in frappe.db.sql(f"""SELECT `{key}` AS k, MAX(`{date_field}`) AS d FROM `tab{doctype}` WHERE {_where(filters)} GROUP BY `{key}`""",
+		                       as_dict=True):
+			newest[r.k] = r.d
+		if not newest:
+			return out
+		filters = [*_as_list(filters), [date_field, "in", list({d for d in newest.values()})]]
+	rows = frappe.get_all(doctype, filters=filters, fields=["name", *fields], order_by=order_by, limit_page_length=0 if key else 1)
+	for r in rows:
 		k = r.get(key) if key else "_"
 		if k in out:
 			continue
@@ -310,7 +343,27 @@ def _latest(doctype, key, filters, fields, order_by, summary, date_field="date")
 	return out
 
 
-def _records(farm, sections, valves):
+def _as_list(filters):
+	return [[k, *(v if isinstance(v, list) else ["=", v])] for k, v in filters.items()] if isinstance(filters, dict) else list(filters)
+
+
+def _lit(v):
+	return str(int(v)) if isinstance(v, bool | int) else repr(float(v)) if isinstance(v, float) else frappe.db.escape(str(v))
+
+
+def _where(filters):
+	"""SQL for the simple dict filters _records uses: value, ["in", list] or [op, value]."""
+	parts = []
+	for field, op, val in _as_list(filters):
+		if op == "in":
+			parts.append(f"`{field}` IN ({', '.join(_lit(v) for v in (val or ['']))})")
+		else:
+			assert op in ("=", "<", ">", "<=", ">=", "!="), op
+			parts.append(f"`{field}` {op} {_lit(val)}")
+	return " AND ".join(parts) or "1=1"
+
+
+def _records(farm, sections, valves, balance=None, tension=None):
 	secs = [s["name"] for s in sections] or [""]
 	blocks = [b["name"] for s in sections for b in s["blocks"]] or [""]
 	vnames = list(valves) or [""]
@@ -345,11 +398,11 @@ def _records(farm, sections, valves):
 
 	block_recs = {b: {} for b in blocks if b}
 	for dt, rec in (
-		("Irrigation Block Balance", _latest("Irrigation Block Balance", "block", {"block": ["in", blocks]}, ["block", "date", "depletion_mm", "raw_mm"],
-		                                     "date desc", lambda r: f"depletion {_n(r.depletion_mm, 1)} of {_n(r.raw_mm, 1)} mm")),
-		("Irrometer Reading", _latest("Irrometer Reading", "irrigation_block", {"irrigation_block": ["in", blocks]},
-		                              ["irrigation_block", "date", "irrometer_1ft_reading", "irrometer_2ft_reading", "parent"], "date desc, creation desc",
-		                              lambda r: f"30 cm {_n(r.irrometer_1ft_reading)} cb · 60 cm {_n(r.irrometer_2ft_reading)} cb")),
+		("Irrigation Block Balance", {b: {"name": r.name, "date": str(r.date), "summary": f"depletion {_n(r.depletion_mm, 1)} of {_n(r.raw_mm, 1)} mm"}
+		                              for b, r in (balance if balance is not None else _latest_balance(blocks)).items()}),
+		("Irrometer Reading", {b: {"name": rs[0].name, "date": str(rs[0].date),
+		                           "summary": f"30 cm {_n(rs[0].irrometer_1ft_reading)} cb · 60 cm {_n(rs[0].irrometer_2ft_reading)} cb"}
+		                       for b, rs in (tension if tension is not None else _recent_tension(blocks)).items() if rs}),
 		("Irrigation Block Profile", _latest("Irrigation Block Profile", "block", {"block": ["in", blocks]}, ["block", "modified", "soil_texture", "raw_mm"],
 		                                     "modified desc", lambda r: f"{r.soil_texture or 'default soil'} · RAW {_n(r.raw_mm, 1)} mm", date_field="modified")),
 		("Valve Event", _latest("Valve Event", "block", {"block": ["in", blocks]}, ["block", "at", "to_state", "source"], "at desc",
