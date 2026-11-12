@@ -9,6 +9,7 @@
 import { irrometerMap } from "./irrometer_map.js";
 import { weatherExplorer } from "./weather_explorer.js";
 import { pagehead, kpi, statusStrip, icon } from "./shell.js";
+import { tensionBand } from "./palette.js";
 
 const T = {
 	rain: "var(--ui-rain)",
@@ -30,13 +31,7 @@ function shortSection(name) {
 	return base.endsWith("HA") ? `${base.slice(0, -2)} Ha` : base || "—";
 }
 
-function tension(cb) {
-	if (cb == null) return { cls: "ink", label: "—", color: "var(--ui-mute)" };
-	if (cb < 20) return { cls: "ok", label: "Wet", color: "var(--ui-ok)" };
-	if (cb < 40) return { cls: "warn", label: "Optimal", color: "var(--ui-warn)" };
-	if (cb < 60) return { cls: "clay", label: "Drying", color: "var(--ui-clay)" };
-	return { cls: "hot", label: "Stressed", color: "var(--ui-hot)" };
-}
+const tension = tensionBand;
 
 function zTone(z) {
 	if (z >= 20) return { cls: "hot", color: "var(--ui-hot)" };

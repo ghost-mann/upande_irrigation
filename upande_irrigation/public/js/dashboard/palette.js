@@ -54,3 +54,19 @@ export function assign(keys) {
 	});
 	return out;
 }
+
+/* Tensiometer band for a 30 cm (1 ft) reading in centibars. One definition for
+ * the Weather view and the Water flow map, so the same block never reads Wet on
+ * one and Drying on the other. */
+const TENSION_BANDS = [
+	[20, "wet", "ok", "Wet", "var(--ui-ok)"],
+	[40, "optimal", "warn", "Optimal", "var(--ui-warn)"],
+	[60, "drying", "clay", "Drying", "var(--ui-clay)"],
+	[Infinity, "stressed", "hot", "Stressed", "var(--ui-hot)"],
+];
+
+export function tensionBand(cb) {
+	if (cb == null || cb === "" || Number.isNaN(Number(cb))) return { key: "none", cls: "ink", label: "—", color: "var(--ui-mute)" };
+	const [, key, cls, label, color] = TENSION_BANDS.find(([max]) => Number(cb) < max);
+	return { key, cls, label, color };
+}
