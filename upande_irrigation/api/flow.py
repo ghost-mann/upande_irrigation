@@ -114,6 +114,13 @@ def _farms():
 	return sorted(set(frappe.get_all("Irrigation Block Profile", filters={"is_active": 1, "farm": ["is", "set"]}, pluck="farm")))
 
 
+def _default_farm():
+	"""With no farm chosen, the farm with the most active block profiles."""
+	rows = frappe.db.sql("""SELECT farm, COUNT(*) n FROM `tabIrrigation Block Profile`
+	                        WHERE is_active = 1 AND IFNULL(farm, '') != '' GROUP BY farm ORDER BY n DESC, farm ASC LIMIT 1""")
+	return rows[0][0] if rows else None
+
+
 def _run_live(r, now):
 	start, end = frappe.utils.get_datetime(r.planned_start), frappe.utils.get_datetime(r.planned_end)
 	if r.status == "Running" and end and end >= now - datetime.timedelta(hours=RUNNING_GRACE_HOURS):
@@ -145,7 +152,7 @@ def fetch(farm=None):
 	if not frappe.has_permission("Tank And Valve", "read"):
 		raise frappe.PermissionError("Not permitted to view irrigation valves.")
 	farms = _farms()
-	farm = farm or (farms[0] if farms else None)
+	farm = farm or _default_farm()
 	now = frappe.utils.now_datetime()
 	today = now.date()
 	out = {"farm": farm, "farms": farms, "now": str(now), "can_control": can_control(),

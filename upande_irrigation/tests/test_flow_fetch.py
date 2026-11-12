@@ -128,6 +128,11 @@ class TestFlowFetch(NoCommit, FrappeTestCase):
 		self.assertEqual(v["effective_state"], "ON")
 		self.assertEqual(self.block(d, self.b[0])["valves"], [self.valve[self.b[0]]])
 
+	def test_default_farm_is_the_one_with_most_blocks(self):
+		counts = frappe.db.sql("""SELECT farm, COUNT(*) n FROM `tabIrrigation Block Profile` WHERE is_active = 1 AND IFNULL(farm, '') != ''
+		                          GROUP BY farm ORDER BY n DESC, farm ASC""", as_dict=True)
+		self.assertEqual(flow.fetch()["farm"], counts[0].farm)
+
 	def test_can_control_false_for_agriculture_user(self):
 		frappe.set_user(make_user("_fl_viewer@example.com", ["Agriculture User"]))
 		self.assertFalse(flow.fetch(FARM)["can_control"])

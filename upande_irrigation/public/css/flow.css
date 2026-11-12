@@ -12,7 +12,7 @@
 .wf-tabs button.on { background: var(--ink); color: #fff; }
 .wf-tabs button:hover:not(.on) { color: var(--ink); }
 
-.wf-stage { display: flex; gap: 16px; height: calc(100vh - 250px); min-height: 540px; }
+.wf-stage { display: flex; gap: 16px; height: calc(100vh - 330px); min-height: 520px; }
 .wf-card {
 	flex: 1; min-width: 0; position: relative; overflow: hidden; border-radius: var(--ui-r-card);
 	background: radial-gradient(120% 90% at 30% 20%, #f8f9f3 0%, #eef1e6 60%, #e6eadc 100%); box-shadow: var(--shadow-card);
@@ -102,6 +102,10 @@
 .wf-log { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-top: 10px; }
 .wf-log label { color: var(--ink-mute); font-size: 11px; display: flex; align-items: center; gap: 4px; }
 .wf-log input { width: 64px; border: 1px solid var(--hairline); border-radius: 8px; padding: 5px 7px; font: 500 13px var(--sans); background: var(--surface); }
+
+/* .btn sets display, which would otherwise beat the hidden attribute */
+.wf-pop [hidden] { display: none !important; }
+.wf-err { background: #fbe9e7; color: #a3261f; }
 
 /* confirm */
 .wf-veil { position: absolute; inset: 0; background: rgba(244, 243, 239, .6); backdrop-filter: blur(2px); display: grid; place-items: center; z-index: 9; }

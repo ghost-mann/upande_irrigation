@@ -357,8 +357,8 @@ ${pagehead("Water flow", "Farm", "River, reservoir, pumps, valves and every bloc
 	stateLine(on, a, b) {
 		return `<div class="wf-state"><i style="background:${on ? C.water : C.faint}"></i>${on ? a : b}</div>`;
 	},
-	bulkBar() {
-		if (!this.model.can_control) return "";
+	bulkBar(scope = null) {
+		if (!this.model.can_control || !this.valvesIn(scope).length) return "";
 		return `<div class="wf-bulk"><button type="button" class="btn ghost" data-bulk="Auto">Reset to Auto</button><button type="button" class="btn ghost" data-bulk="Forced Open">Open all</button><button type="button" class="btn danger" data-bulk="Forced Closed">Close all</button></div>`;
 	},
 
@@ -370,7 +370,7 @@ ${pagehead("Water flow", "Farm", "River, reservoir, pumps, valves and every bloc
 		if (v.kind === "farm") {
 			const irr = m.sections.reduce((a, s) => a + s.blocks.filter((b) => b.irrigating).length, 0);
 			h = `<div class="eyebrow">${this.esc(m.farm)}</div><h3>Farm</h3><p class="wf-s">${irr} blocks irrigating · ${this.valvesIn().length} valves</p>
-			${m.can_control ? `<div class="wf-sub">All valves</div>${this.bulkBar()}` : ""}
+			${m.can_control && this.valvesIn().length ? `<div class="wf-sub">All valves</div>${this.bulkBar()}` : ""}
 			<div class="wf-sub">Pumps &amp; sections</div><div class="wf-scroll">
 			${m.intake ? `<div class="wf-row" data-pump="${INTAKE_KEY}"><i style="background:${m.intake.running ? C.water : C.faint}"></i><div class="meta"><b>Main pump</b><small>${m.intake.running ? "on" : "off"} · river → reservoir</small></div><span class="go">›</span></div>` : ""}
 			${m.sections.map((s) => {
@@ -386,7 +386,7 @@ ${pagehead("Water flow", "Farm", "River, reservoir, pumps, valves and every bloc
 			<p class="wf-s">${s.blocks.length} blocks · ${s.area_ha} ha · ${this.valvesIn(s.name).length} valves</p>
 			<div class="wf-sub">Pump · ${this.esc(p.label)}</div>${this.stateLine(p.running, `Running${p.flow ? ` · ${p.flow} m³/h` : ""}`, "Stopped")}
 			${p.profile && m.can_control ? this.seg(PUMP_STATES, p.manual_state, "data-pmode") : p.profile ? "" : '<p class="wf-note">No Irrigation Pump Profile for this section — add one to switch its pump.</p>'}
-			<div class="wf-sub">Valves</div>${this.bulkBar()}
+			<div class="wf-sub">Valves</div>${this.bulkBar(s.name)}
 			<div class="wf-scroll">${s.blocks.filter((b) => b.valves.length).flatMap((b) => b.valves.map((vn) => this.valveRow(b, vn))).join("") || '<p class="wf-s">No valves on record in this section.</p>'}
 			${this.records("section", s.name, "Section records")}</div>`;
 		} else {
@@ -579,6 +579,16 @@ ${pagehead("Water flow", "Farm", "River, reservoir, pumps, valves and every bloc
 		} catch (err) {
 			statusStrip(status, `${err.message}`);
 			busy.forEach((b) => (b.disabled = false));
+			if (this.pop) {
+				let note = this.pop.querySelector(".wf-err");
+				if (!note) {
+					note = document.createElement("p");
+					note.className = "wf-note wf-err";
+					(this.pop.querySelector(".wf-log") || this.pop.querySelector(".wf-mode") || this.pop.lastElementChild).after(note);
+				}
+				note.textContent = err.message;
+				this.placePop();
+			}
 			return false;
 		}
 	},
