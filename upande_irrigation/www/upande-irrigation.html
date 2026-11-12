@@ -12,6 +12,7 @@
   <link rel="stylesheet" href="/assets/upande_irrigation/css/tokens.css?v={{ asset_version }}">
   <link rel="stylesheet" href="/assets/upande_irrigation/css/shell.css?v={{ asset_version }}">
   <link rel="stylesheet" href="/assets/upande_irrigation/css/views.css?v={{ asset_version }}">
+  <link rel="stylesheet" href="/assets/upande_irrigation/css/flow.css?v={{ asset_version }}">
 </head>
 <body>
 
@@ -47,6 +48,7 @@
     <section data-guide="resources"><h3>Water &amp; Energy</h3><p>Where the water went: pumping into the dam, transfers, and what each section used, with energy per m³. The meter tables show each reading's previous and new values; enter readings on Water Meter Reading and Electricity Meter Reading.</p></section>
     <section data-guide="map"><h3>Field Map</h3><p>Valves in 3D over the block boundaries on Esri imagery; switch between Satellite, Hybrid and Streets. Open valves pulse green. Click a valve to see its state and set <b>Auto / On / Off</b> right there. The map follows the farm filter.</p></section>
     <section data-guide="now"><h3>Irrigation Now</h3><p>Which cycles on today's run sheet are running, how long they have left, and what comes next on each section.</p></section>
+    <section data-guide="flow"><h3>Water flow</h3><p>The farm drawn as one map: river, main pump, reservoir, each section's pump, the valves and every block. Water moving shows as slow teal dashes; tiles are coloured by the 30 cm tensiometer reading. Click a <b>pump</b>, <b>valve</b> or <b>tensiometer</b> for its details and switches (Auto / On / Off, the same overrides as Valve Control), and a block for its panel. Section tabs zoom in; scroll to zoom, drag to pan. Each popup lists the linked records with <b>Open</b> and <b>+ Log</b>.</p></section>
     <section data-guide="control"><h3>Valve Control</h3><p>Every valve with its effective state: the schedule, unless an operator override says otherwise. Override one valve, a whole group (<b>On all / Off all / Auto all</b>), or everything in view with <b>Close all</b>, <b>Open all</b> and <b>Reset all to Auto</b>. Each bulk action asks you to confirm the count. <b>Show on map</b> jumps to a valve's location.</p></section>
   </aside>
 </div>
@@ -81,11 +83,12 @@
   import map       from '/assets/upande_irrigation/js/dashboard/view_map.js?v={{ asset_version }}';
   import now       from '/assets/upande_irrigation/js/dashboard/view_now.js?v={{ asset_version }}';
   import control   from '/assets/upande_irrigation/js/dashboard/view_control.js?v={{ asset_version }}';
+  import flow      from '/assets/upande_irrigation/js/dashboard/view_flow.js?v={{ asset_version }}';
 
   const shell = new Shell({
     mount: document.getElementById('ui-root'),
     boot:  window.IRRIGATION_BOOT,
-    views: [overview, planner, weather, compare, iot, resources, map, now, control],
+    views: [overview, planner, weather, compare, iot, resources, map, now, control, flow],
   });
 
   window.IRRIGATION_SHELL = shell;
