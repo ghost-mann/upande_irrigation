@@ -89,11 +89,11 @@ class TestEndpointsDoNotRaise(FrappeTestCase):
 		result = resources.fetch(days=30, farm=FARM)
 		self.assertIsNotNone(result)
 		self.assertIsInstance(result.get("sections"), list)
-		self.assertIsInstance(result.get("profiles"), dict)
-		self.assertIsInstance(result.get("water"), dict)
-		self.assertIsInstance(result.get("electricity"), dict)
-		self.assertIsInstance(result.get("pumping"), dict)
-		self.assertIsInstance(result.get("kpis"), dict)
+		self.assertIsInstance(result.get("pumps"), list)
+		self.assertIsInstance(result.get("intake"), dict)
+		self.assertIsInstance(result.get("balance"), dict)
+		self.assertIsInstance(result.get("totals"), dict)
+		self.assertIsInstance(result.get("tables"), dict)
 
 	def test_sensors_fetch(self):
 		"""Assert the Error Log delta, not just a non-None return.
