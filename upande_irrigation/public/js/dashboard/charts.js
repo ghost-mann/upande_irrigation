@@ -854,8 +854,12 @@ function targetTick(x, w, yy) {
  *           per slot; colors/faded/targets/tips per slot, as in groupedBars
  *   lines   [{label, color, values, dash, width}] — through the slot centres
  *   band    {lo[], hi[], color, label} — a shaded range (temperature min–max)
+ *   groups  [{label, color, values, faded?, targets?, tips?}] — several bars side
+ *           by side in each slot (one per group), e.g. one per section
+ *   refs    [{value, label, color, dash}] — a horizontal rule across the plot
  *
- * Hovering a slot lists every series' value there.
+ * Hovering a slot lists every series' value there. With many slots only every
+ * few labels are written, but every slot keeps its tick.
  */
 function niceStep(span, ticks = 5) {
 	const raw = span / ticks;
@@ -864,17 +868,19 @@ function niceStep(span, ticks = 5) {
 	return (n <= 1 ? 1 : n <= 2 ? 2 : n <= 2.5 ? 2.5 : n <= 5 ? 5 : 10) * p;
 }
 
-export function graphPaper(host, { labels, bars, lines = [], band, unit = "", dec = 1, yTitle = "", xTitle = "", W = 1200, H = 360 } = {}) {
+export function graphPaper(host, { labels, bars, groups = [], lines = [], refs = [], band, unit = "", dec = 1, yTitle = "", xTitle = "", W = 1200, H = 360, empty = "Nothing recorded for this year." } = {}) {
 	if (!host) return;
 	hideTip(); // a redraw under the pointer must not leave the old tooltip up
 	const n = (labels || []).length;
 	const all = [
 		...(bars ? [...bars.values, ...(bars.targets || [])] : []),
+		...groups.flatMap((g) => [...(g.values || []), ...(g.targets || [])]),
 		...lines.flatMap((l) => l.values || []),
+		...refs.map((r) => r.value),
 		...(band ? [...band.lo, ...band.hi] : []),
 	].filter((v) => v != null && !Number.isNaN(v));
 	if (!n || !all.length) {
-		host.innerHTML = '<div class="empty small">Nothing recorded for this year.</div>';
+		host.innerHTML = `<div class="empty small">${esc(empty)}</div>`;
 		return;
 	}
 	const M = { t: 18, r: 18, b: 52, l: 70 };
@@ -890,7 +896,9 @@ export function graphPaper(host, { labels, bars, lines = [], band, unit = "", de
 	const y = (v) => M.t + ih - ((v - lo) / (hi - lo)) * ih;
 	const slot = iw / n;
 	const cx = (i) => M.l + slot * i + slot / 2;
-	const fmtAxis = axisFormatter(hi - lo);
+	/* exact figures, as on graph paper: 1,500 not 1.5k */
+	const stepDec = step >= 1 ? 0 : Math.min(3, Math.ceil(-Math.log10(step)));
+	const fmtAxis = (v) => Number(v.toFixed(6)).toLocaleString("en-US", { maximumFractionDigits: stepDec });
 
 	let grid = "";
 	const minor = step / 5;
@@ -904,9 +912,10 @@ export function graphPaper(host, { labels, bars, lines = [], band, unit = "", de
 		const xx = (M.l + slot * i).toFixed(1);
 		grid += `<line class="gp-minor" x1="${xx}" y1="${M.t}" x2="${xx}" y2="${M.t + ih}"/>`;
 	}
+	const written = new Set(pickIdx(n, Math.max(2, Math.floor(iw / 64))));
 	labels.forEach((lab, i) => {
 		grid += `<line class="gp-axis" x1="${cx(i).toFixed(1)}" y1="${M.t + ih}" x2="${cx(i).toFixed(1)}" y2="${M.t + ih + 5}"/>`;
-		grid += `<text class="ax gp-tick" x="${cx(i).toFixed(1)}" y="${M.t + ih + 18}" text-anchor="middle">${esc(String(lab))}</text>`;
+		if (written.has(i)) grid += `<text class="ax gp-tick" x="${cx(i).toFixed(1)}" y="${M.t + ih + 18}" text-anchor="middle">${esc(String(lab))}</text>`;
 	});
 	const axes = `<line class="gp-axis" x1="${M.l}" y1="${M.t}" x2="${M.l}" y2="${M.t + ih}"/>`
 		+ `<line class="gp-axis" x1="${M.l}" y1="${y(Math.max(lo, 0)).toFixed(1)}" x2="${W - M.r}" y2="${y(Math.max(lo, 0)).toFixed(1)}"/>`
@@ -937,6 +946,29 @@ export function graphPaper(host, { labels, bars, lines = [], band, unit = "", de
 			if (t != null) marks += targetTick(cx(i) - bw / 2 - 4, bw + 8, y(t));
 		});
 	}
+	if (groups.length) {
+		const ng = groups.length;
+		const gw = Math.max(2, Math.min(26, (slot * 0.8) / ng));
+		const base = y(Math.max(lo, 0));
+		groups.forEach((g, k) => {
+			(g.values || []).forEach((v, i) => {
+				const x = cx(i) - (gw * ng) / 2 + gw * k;
+				if (v != null) {
+					const top = y(v);
+					const faded = g.faded && g.faded[i];
+					marks += `<rect class="gp-bar" x="${(x + 0.5).toFixed(1)}" y="${Math.min(base, top).toFixed(1)}" width="${Math.max(1, gw - 1).toFixed(1)}" height="${Math.max(1, Math.abs(base - top)).toFixed(1)}" rx="1.5" fill="${g.color}"${faded ? ` fill-opacity="0.4" stroke="${g.color}" stroke-width="1" stroke-dasharray="2 2"` : ""}/>`;
+				}
+				const t = g.targets && g.targets[i];
+				if (t != null) marks += targetTick(x - 1, gw + 1, y(t));
+			});
+		});
+	}
+	refs.forEach((r) => {
+		if (r.value == null) return;
+		const yy = y(r.value).toFixed(1);
+		marks += `<line x1="${M.l}" y1="${yy}" x2="${W - M.r}" y2="${yy}" stroke="${r.color || "var(--ink-3)"}" stroke-width="1.2" stroke-dasharray="${r.dash || "6 4"}"/>`;
+		if (r.label) marks += `<text class="gp-tick" x="${W - M.r - 4}" y="${(+yy - 5).toFixed(1)}" text-anchor="end">${esc(r.label)}</text>`;
+	});
 	/* lines over the bars, each reading ringed so a lone month still shows */
 	lines.forEach((l) => {
 		let d = "";
@@ -958,7 +990,7 @@ export function graphPaper(host, { labels, bars, lines = [], band, unit = "", de
 	host.classList.add("chart");
 	host.innerHTML = `<svg class="gp" viewBox="0 0 ${W} ${H}" preserveAspectRatio="xMidYMid meet" role="img" aria-label="${esc(yTitle)} by ${esc(xTitle)}">${grid}${axes}${marks}${hits}</svg>`;
 
-	const fmt = (v) => `${fmtNum(v, dec)}${unit}`;
+	const fmt = (v) => `${Number(v).toLocaleString("en-US", { maximumFractionDigits: dec })}${unit ? ` ${String(unit).trim()}` : ""}`;
 	host.querySelectorAll(".tooltip-hit").forEach((el) => {
 		el.addEventListener("mousemove", (e) => {
 			const i = +el.dataset.i;
@@ -969,6 +1001,13 @@ export function graphPaper(host, { labels, bars, lines = [], band, unit = "", de
 				rows.push(`<span class="sw" style="background:${c}"></span><span class="k">${esc(bars.label)}</span> ${v == null ? "—" : fmt(v)}`);
 				if (bars.tips && bars.tips[i]) rows.push(`<span style="opacity:.8">${esc(bars.tips[i])}</span>`);
 			}
+			groups.forEach((g) => {
+				const v = (g.values || [])[i];
+				const t = g.targets && g.targets[i];
+				const sp = g.faded && g.faded[i] ? " · spread" : "";
+				rows.push(`<span class="sw" style="background:${g.color}"></span><span class="k">${esc(g.label)}</span> ${v == null ? "—" : fmt(v)}${t != null ? ` <span style="opacity:.7">/ target ${fmt(t)}</span>` : ""}${sp}`);
+				if (g.tips && g.tips[i]) rows.push(`<span style="opacity:.8">${esc(g.tips[i])}</span>`);
+			});
 			if (band && band.lo[i] != null) rows.push(`<span class="sw" style="background:${band.color};opacity:.3"></span><span class="k">${esc(band.label || "Range")}</span> ${fmt(band.lo[i])} – ${fmt(band.hi[i])}`);
 			lines.forEach((l) => {
 				const v = (l.values || [])[i];
