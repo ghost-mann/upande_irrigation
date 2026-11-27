@@ -384,7 +384,7 @@ ${pagehead("Water flow", "Farm", "River, reservoir, pumps, valves and every bloc
 			const p = s.pump;
 			h = `<a class="wf-back" href="#" data-back>‹ Farm</a><div class="eyebrow">Section · from ${s.source.toLowerCase()}</div><h3>${this.esc(s.label)}</h3>
 			<p class="wf-s">${s.blocks.length} blocks · ${s.area_ha} ha · ${this.valvesIn(s.name).length} valves</p>
-			<div class="wf-sub">Pump · ${this.esc(p.label)}</div>${this.stateLine(p.running, `Running${p.flow ? ` · ${p.flow} m³/h` : ""}`, "Stopped")}
+			<div class="wf-row" data-pump="${this.esc(s.name)}"><i style="background:${p.running ? C.water : C.faint}"></i><div class="meta"><b>Pump · ${this.esc(p.label)}</b><small>${p.profile ? "switch it or log its meters" : "no Pump Profile"}</small></div><span class="go">›</span></div>${this.stateLine(p.running, `Running${p.flow ? ` · ${p.flow} m³/h` : ""}`, "Stopped")}
 			${p.profile && m.can_control ? this.seg(PUMP_STATES, p.manual_state, "data-pmode") : p.profile ? "" : '<p class="wf-note">No Irrigation Pump Profile for this section — add one to switch its pump.</p>'}
 			<div class="wf-sub">Valves</div>${this.bulkBar(s.name)}
 			<div class="wf-scroll">${s.blocks.filter((b) => b.valves.length).flatMap((b) => b.valves.map((vn) => this.valveRow(b, vn))).join("") || '<p class="wf-s">No valves on record in this section.</p>'}
@@ -477,6 +477,7 @@ ${pagehead("Water flow", "Farm", "River, reservoir, pumps, valves and every bloc
 		let y = this.popAt.y - 20;
 		if (x + w > r.width - 12) x = this.popAt.x - w - 14;
 		if (y + h > r.height - 12) y = r.height - h - 12;
+		x = Math.min(x, r.width - w - 12); // opened from the side panel: keep it inside the map card
 		this.pop.style.left = `${Math.max(12, x)}px`;
 		this.pop.style.top = `${Math.max(12, y)}px`;
 	},
@@ -487,8 +488,8 @@ ${pagehead("Water flow", "Farm", "River, reservoir, pumps, valves and every bloc
 		const oldForm = this.pop.querySelector(".wf-log");
 		if (oldForm && !oldForm.hidden) {
 			this.popFor.logOpen = true;
-			typed.d30 = oldForm.d30.value;
-			typed.d60 = oldForm.d60.value;
+			typed.values = {};
+			oldForm.querySelectorAll("input[name]").forEach((i) => (typed.values[i.name] = i.value));
 			typed.focus = document.activeElement && oldForm.contains(document.activeElement) ? document.activeElement.name : null;
 		}
 		const m = this.model;
@@ -506,7 +507,8 @@ ${pagehead("Water flow", "Farm", "River, reservoir, pumps, valves and every bloc
 			<div class="wf-r"><span>Window today</span><b>${p.windows_today.length ? p.windows_today.map((w) => w.join("–")).join(", ") : "none"}</b></div>
 			<div class="wf-r"><span>Schedule now</span><b>${p.scheduled ? "on" : "off"}</b></div>
 			${p.manual_state !== "Auto" ? `<p class="wf-note">Manual override · ${p.manual_state === "Forced On" ? "forced on" : "forced off"}. It stays until reset to Auto.</p>` : ""}
-			${!p.profile ? '<p class="wf-note">No Irrigation Pump Profile — add one to switch this pump.</p>' : ""}
+			${!p.profile ? '<p class="wf-note">No Irrigation Pump Profile — add one to switch this pump and log its meters.</p>' : ""}
+			${p.profile && can ? this.pumpLogForm(key === INTAKE_KEY) : ""}
 			${key === INTAKE_KEY ? this.records("farm", m.farm) : this.records("section", key)}`;
 		} else if (kind === "valve") {
 			const v = m.valves[key];
@@ -554,9 +556,10 @@ ${pagehead("Water flow", "Farm", "River, reservoir, pumps, valves and every bloc
 		this.pop.querySelectorAll("[data-vmode]").forEach((b) => b.addEventListener("click", () => this.setValve(b.getAttribute("data-v"), b.getAttribute("data-vmode"))));
 		const lo = this.pop.querySelector("[data-logopen]");
 		const form = this.pop.querySelector(".wf-log");
-		if (form && (typed.d30 || typed.d60)) {
-			form.d30.value = typed.d30 || "";
-			form.d60.value = typed.d60 || "";
+		if (form && typed.values) {
+			Object.entries(typed.values).forEach(([k, v]) => {
+				if (form[k] && v !== "") form[k].value = v;
+			});
 		}
 		if (form && typed.focus) form[typed.focus].focus();
 		if (lo && form) lo.addEventListener("click", () => {
@@ -568,10 +571,29 @@ ${pagehead("Water flow", "Farm", "River, reservoir, pumps, valves and every bloc
 		});
 		if (form) form.addEventListener("submit", (e) => {
 			e.preventDefault();
-			this.logReading(key, form);
+			if (kind === "pump") this.logPump(key, form);
+			else this.logReading(key, form);
 		});
 		this.bindRecords(this.pop);
 		this.placePop();
+	},
+
+	/* The main pump logs a transfer (times + stop readings; starts come from the
+	 * last transfer). A section pump logs its two meters as read now. */
+	pumpLogForm(intake) {
+		const open = this.popFor.logOpen;
+		const fields = intake
+			? `<label>Date <input name="date" type="date" value="${new Date().toISOString().slice(0, 10)}" required></label>
+			<label>Start <input name="start" type="time" required></label><label>Stop <input name="stop" type="time" required></label>
+			<label>Water meter at stop <input name="water" type="number" min="0" step="any"></label>
+			<label>Electricity meter at stop <input name="elec" type="number" min="0" step="any"></label>`
+			: `<label>Water meter <input name="water" type="number" min="0" step="any"></label>
+			<label>Electricity meter <input name="elec" type="number" min="0" step="any"></label>`;
+		const note = intake
+			? "Start readings are taken from the last transfer. Hours, m³ and kWh are worked out with the pump's meter factors."
+			: "Type what the meters show now. The previous reading and the meter factor come from the pump.";
+		return `<form class="wf-log" ${open ? "" : "hidden"}>${fields}<p class="wf-s small">${note}</p><button class="btn" type="submit">Save</button></form>
+		<div class="wf-bulk"><button type="button" class="btn" data-logopen ${open ? "hidden" : ""}>${intake ? "Log transfer" : "Log meter reading"}</button></div>`;
 	},
 
 	spark(trend) {
@@ -627,6 +649,22 @@ ${pagehead("Water flow", "Farm", "River, reservoir, pumps, valves and every bloc
 		const d60 = form.d60.value;
 		if (!d30) return;
 		const ok = await this.write("upande_irrigation.api.flow.log_irrometer", { block, d30, d60 }, "Tensiometer reading saved.");
+		if (ok && this.popFor) this.popFor.logOpen = false;
+	},
+	async logPump(key, form) {
+		const p = this.pumpOf(key);
+		if (!p || !p.profile) return;
+		const v = (n) => (form[n] ? form[n].value : "");
+		let ok;
+		if (key === INTAKE_KEY) {
+			if (!v("start") || !v("stop") || (!v("water") && !v("elec"))) return;
+			ok = await this.write("upande_irrigation.api.flow.log_transfer",
+				{ pump: p.profile, date: v("date"), start_time: v("start"), stop_time: v("stop"), water_stop: v("water"), elec_stop: v("elec") },
+				"Transfer saved.");
+		} else {
+			if (!v("water") && !v("elec")) return;
+			ok = await this.write("upande_irrigation.api.flow.log_meter", { pump: p.profile, water: v("water"), electricity: v("elec") }, "Meter reading saved.");
+		}
 		if (ok && this.popFor) this.popFor.logOpen = false;
 	},
 	bulk(state, names, what) {

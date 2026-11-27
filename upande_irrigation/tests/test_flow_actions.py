@@ -85,3 +85,49 @@ class TestFlowActions(NoCommit, FrappeTestCase):
 		field = frappe.get_meta("Water Transfer").get_field("farm")
 		self.assertEqual(field.options, "Farm")
 		self.assertEqual(field.allow_on_submit, 1)  # submitted rows from before the field must still be assignable
+
+
+class TestFlowLogging(NoCommit, FrappeTestCase):
+	"""Meter readings and transfers logged from the pump popups."""
+
+	FARM = "_Test FL Farm"
+
+	@classmethod
+	def setUpClass(cls):
+		super().setUpClass()
+		make_farm(cls.FARM)
+		cls.section = make_warehouse("_Test FL Section", is_group=1, farm=cls.FARM)
+		frappe.db.delete("Irrigation Pump Profile", {"farm": cls.FARM})
+		cls.pump = frappe.get_doc({"doctype": "Irrigation Pump Profile", "farm": cls.FARM, "irrigation_section": cls.section,
+		                           "pump_name": "_FL Pump"}).insert(ignore_permissions=True).name
+		cls.intake = frappe.get_doc({"doctype": "Irrigation Pump Profile", "farm": cls.FARM, "pump_role": "Reservoir intake",
+		                             "pump_name": "_FL Main", "water_meter_multiplier": 10}).insert(ignore_permissions=True).name
+		cls.viewer = make_user("_fa_viewer@example.com", ["Agriculture User"])
+
+	def tearDown(self):
+		frappe.set_user("Administrator")
+
+	def test_log_meter_saves_both_readings_on_the_pump(self):
+		out = flow.log_meter(self.pump, water=120, electricity=40, date="2026-11-20 07:00:00")
+		w = frappe.get_doc("Water Meter Reading", out["Water Meter Reading"]["name"])
+		e = frappe.get_doc("Electricity Meter Reading", out["Electricity Meter Reading"]["name"])
+		self.assertEqual((w.pump, w.docstatus, w.irrigation_section), (self.pump, 1, self.section))
+		self.assertEqual((e.pump, e.docstatus), (self.pump, 1))
+
+	def test_log_meter_needs_a_value(self):
+		with self.assertRaises(frappe.ValidationError):
+			flow.log_meter(self.pump)
+
+	def test_log_transfer_on_the_main_pump(self):
+		out = flow.log_transfer(self.intake, "07:00", "13:30", water_start=100, water_stop=160, date="2026-11-20")
+		t = frappe.get_doc("Water Transfer", out["name"])
+		self.assertEqual((t.docstatus, t.water_used, str(t.total_hours), t.farm), (1, 600, "6:30:00", self.FARM))
+
+	def test_log_transfer_rejects_a_section_pump(self):
+		with self.assertRaises(frappe.ValidationError):
+			flow.log_transfer(self.pump, "07:00", "08:00", water_start=1, water_stop=2)
+
+	def test_a_viewer_cannot_log(self):
+		frappe.set_user(self.viewer)
+		with self.assertRaises(frappe.PermissionError):
+			flow.log_meter(self.pump, water=1)

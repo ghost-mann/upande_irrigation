@@ -119,3 +119,9 @@
 	.wf-panel { width: auto; }
 	.wf-kpis { gap: 16px; flex-wrap: wrap; }
 }
+.wf-log input[type="date"] { width: 132px; }
+.wf-log input[type="time"] { width: 92px; }
+.wf-log input[name="water"], .wf-log input[name="elec"] { width: 104px; }
+.wf-log p { flex-basis: 100%; margin: 0; }
+/* pump popup: one labelled field per line so meter values fit */
+.wf-pop .wf-log:has(input[name="water"]) label { flex-basis: 100%; justify-content: space-between; }

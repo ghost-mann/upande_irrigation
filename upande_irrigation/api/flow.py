@@ -71,6 +71,59 @@ def log_irrometer(block, d30, d60=None, date=None):
 	return {"ok": True, "name": row.name, "status": row.status, "weather_reading": wr.name}
 
 
+def _hour(v):
+	"""'13:30' or 13.5 -> 13.5 (decimal hour of day, as Water Transfer stores it)."""
+	if v in (None, ""):
+		return None
+	if isinstance(v, str) and ":" in v:
+		h, m = v.split(":")[:2]
+		return round(int(h) + int(m) / 60, 4)
+	return frappe.utils.flt(v)
+
+
+@frappe.whitelist(methods=["POST"])
+def log_meter(pump, water=None, electricity=None, date=None):
+	"""A section pump's water and/or electricity meter, read now (or at `date`).
+	The previous reading, meter factor, section and farm all come from the pump."""
+	_require_control()
+	when = frappe.utils.get_datetime(date) if date else frappe.utils.now_datetime()
+	out = {}
+	for doctype, value in (("Water Meter Reading", water), ("Electricity Meter Reading", electricity)):
+		if value in (None, ""):
+			continue
+		doc = frappe.get_doc({"doctype": doctype, "pump": pump, "date": when, "new_reading": frappe.utils.flt(value)})
+		doc.flags.ignore_permissions = True
+		doc.insert()
+		doc.submit()
+		out[doctype] = {"name": doc.name, "units": doc.units_used, "flag": doc.flag}
+	if not out:
+		frappe.throw("Enter the water meter or the electricity meter reading.")
+	frappe.db.commit()
+	return out
+
+
+@frappe.whitelist(methods=["POST"])
+def log_transfer(pump, start_time, stop_time, water_stop=None, elec_stop=None, water_start=None, elec_start=None, date=None):
+	"""A main-pump run, river → reservoir. Start readings default to the last
+	transfer's stop readings; hours, m³ and kWh are worked out by Water Transfer."""
+	_require_control()
+	farm = frappe.db.get_value("Irrigation Pump Profile", pump, "farm")
+	doc = frappe.get_doc({
+		"doctype": "Water Transfer", "pump": pump, "farm": farm, "date": date or frappe.utils.today(),
+		"start_time": _hour(start_time), "stop_time": _hour(stop_time),
+		"water_meter_reading_start": frappe.utils.flt(water_start) if water_start not in (None, "") else None,
+		"water_meter_reading_stop": frappe.utils.flt(water_stop) if water_stop not in (None, "") else None,
+		"electricity_meter_reading_start": frappe.utils.flt(elec_start) if elec_start not in (None, "") else None,
+		"electricity_meter_reading_stop": frappe.utils.flt(elec_stop) if elec_stop not in (None, "") else None,
+	})
+	doc.flags.ignore_permissions = True
+	doc.insert()
+	doc.submit()
+	frappe.db.commit()
+	return {"name": doc.name, "water_used": doc.water_used, "electricity_used": doc.electricity_used,
+	        "total_hours": str(doc.total_hours), "flag": doc.flag}
+
+
 # ── read: topology + live state ─────────────────────────────────────────────
 
 INTAKE = "Reservoir intake"
