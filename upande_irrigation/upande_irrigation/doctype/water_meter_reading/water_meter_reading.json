@@ -8,12 +8,16 @@
  "field_order": [
   "section_break_main",
   "date",
+  "pump",
   "irrigation_section",
+  "farm",
   "irrigation_planner",
   "column_break_readings",
   "previous_reading",
   "new_reading",
   "units_used",
+  "multiplier",
+  "flag",
   "amended_from"
  ],
  "fields": [
@@ -30,11 +34,32 @@
    "default": "Now"
   },
   {
+   "fieldname": "pump",
+   "fieldtype": "Link",
+   "label": "Pump",
+   "options": "Irrigation Pump Profile",
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "mandatory_depends_on": "eval:doc.__islocal",
+   "description": "The section pump whose meter this is. The section and farm come from it."
+  },
+  {
    "fieldname": "irrigation_section",
    "fieldtype": "Link",
    "label": "Irrigation Section",
    "options": "Warehouse",
    "in_list_view": 1,
+   "in_standard_filter": 1,
+   "fetch_from": "pump.irrigation_section",
+   "read_only_depends_on": "eval:doc.pump"
+  },
+  {
+   "fieldname": "farm",
+   "fieldtype": "Link",
+   "label": "Farm",
+   "options": "Farm",
+   "read_only": 1,
+   "fetch_from": "pump.farm",
    "in_standard_filter": 1
   },
   {
@@ -68,6 +93,22 @@
    "in_list_view": 1
   },
   {
+   "fieldname": "multiplier",
+   "fieldtype": "Float",
+   "label": "Meter factor used",
+   "read_only": 1,
+   "precision": "3",
+   "description": "The pump's meter factor when this reading was saved"
+  },
+  {
+   "fieldname": "flag",
+   "fieldtype": "Data",
+   "label": "Flag",
+   "read_only": 1,
+   "in_list_view": 1,
+   "in_standard_filter": 1
+  },
+  {
    "fieldname": "amended_from",
    "fieldtype": "Link",
    "label": "Amended From",
@@ -81,7 +122,7 @@
  "index_web_pages_for_search": 0,
  "is_submittable": 1,
  "links": [],
- "modified": "2026-09-27 12:00:00.000000",
+ "modified": "2026-11-27 21:00:00.000000",
  "modified_by": "Administrator",
  "module": "Upande Irrigation",
  "name": "Water Meter Reading",
