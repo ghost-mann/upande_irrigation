@@ -115,18 +115,6 @@
   {
    "child": 1,
    "collapsible": 1,
-   "icon": "waves",
-   "indent": 0,
-   "keep_closed": 0,
-   "label": "Reservoir Pumping",
-   "link_type": "DocType",
-   "show_arrow": 0,
-   "type": "Link",
-   "link_to": "Reservoir Pumping Record"
-  },
-  {
-   "child": 1,
-   "collapsible": 1,
    "icon": "arrow-left-right",
    "indent": 0,
    "keep_closed": 0,

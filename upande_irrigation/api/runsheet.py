@@ -404,7 +404,8 @@ def live_sections(farm=None):
 @frappe.whitelist()
 def reservoir_budget(farm=None, weeks=8, start=None):
 	"""Per farm per week (Monday start): water pumped from the river into the
-	reservoir (submitted Reservoir Pumping Records) against water the reservoir-fed
+	reservoir (submitted Water Transfers; a Reservoir Pumping Record only on a day
+	with no transfer) against water the reservoir-fed
 	sections' meters drew out. A River-direct section never touches the reservoir,
 	so its meter is left out. The difference is what the reservoir lost (seepage,
 	evaporation, an unmetered draw) or a meter to check."""
@@ -415,17 +416,30 @@ def reservoir_budget(farm=None, weeks=8, start=None):
 		today = frappe.utils.getdate()
 		start = frappe.utils.add_days(today, -today.weekday() - 7 * (weeks - 1))
 	args = {"start": start, "farm": farm}
-	intake_rows = frappe.db.sql(
-		f"""
-		SELECT NULLIF(farm, '') AS farm, DATE_SUB(date, INTERVAL WEEKDAY(date) DAY) AS week,
-		       SUM(volume_of_water_used_m3) AS m3
-		FROM `tabReservoir Pumping Record`
-		WHERE docstatus = 1 AND date >= %(start)s {"AND farm = %(farm)s" if farm else ""}
-		GROUP BY 1, 2
-		""",
-		args,
-		as_dict=True,
-	)
+	# Water Transfer is what staff log; Reservoir Pumping Record counts only on a
+	# day with no transfer for that farm, never on top of one.
+	by_day = {}
+	for doctype, col in (("Water Transfer", "water_used"), ("Reservoir Pumping Record", "volume_of_water_used_m3")):
+		rows = frappe.db.sql(
+			f"""
+			SELECT NULLIF(farm, '') AS farm, date, SUM({col}) AS m3
+			FROM `tab{doctype}`
+			WHERE docstatus = 1 AND date >= %(start)s {"AND farm = %(farm)s" if farm else ""}
+			GROUP BY 1, 2
+			""",
+			args,
+			as_dict=True,
+		)
+		for r in rows:
+			by_day.setdefault((r.farm, str(r.date)), float(r.m3 or 0))
+	intake_rows = []
+	for (f, d), m3 in by_day.items():
+		day = frappe.utils.getdate(d)
+		intake_rows.append(frappe._dict(farm=f, week=frappe.utils.add_days(day, -day.weekday()), m3=m3))
+	weekly = {}
+	for r in intake_rows:
+		weekly[(r.farm, str(r.week))] = weekly.get((r.farm, str(r.week)), 0.0) + r.m3
+	intake_rows = [frappe._dict(farm=k[0], week=k[1], m3=v) for k, v in weekly.items()]
 	river = set(frappe.get_all("Irrigation Pump Profile", filters={"water_source": "River direct"}, pluck="irrigation_section"))
 	drawn_rows = frappe.db.sql(
 		f"""

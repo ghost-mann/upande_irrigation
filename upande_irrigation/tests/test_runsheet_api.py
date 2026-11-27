@@ -149,6 +149,15 @@ class TestRunSheet(NoCommit, FrappeTestCase):
 		row = next(r for r in rows if r["week"] == str(monday))
 		self.assertEqual((row["intake_m3"], row["drawn_m3"], row["loss_m3"], row["loss_pct"]), (1000, 600, 400, 40))
 
+	def test_reservoir_budget_prefers_water_transfer(self):
+		"""Staff log Water Transfer; a Reservoir Pumping Record the same day is not added on top."""
+		frappe.get_doc({"doctype": "Reservoir Pumping Record", "farm": FARM, "date": DAY, "volume_of_water_used_m3": 1000,
+		                "docstatus": 1}).db_insert()
+		frappe.get_doc({"doctype": "Water Transfer", "farm": FARM, "date": DAY, "water_used": 700, "docstatus": 1}).db_insert()
+		monday = frappe.utils.add_days(DAY, -frappe.utils.getdate(DAY).weekday())
+		row = next(r for r in RS.reservoir_budget(FARM, start=monday)["rows"] if r["week"] == str(monday))
+		self.assertEqual(row["intake_m3"], 700)
+
 	def intake(self, flow=1, windows=True):
 		return frappe.get_doc({"doctype": "Irrigation Pump Profile", "farm": FARM, "pump_role": "Reservoir intake",
 		                       "pump_name": "_TRS Intake", "pump_flow_rate_m3_per_hr": flow,
