@@ -47,3 +47,9 @@ test("an all-empty chart says so", () => {
 	graphPaper(h, { labels: ["a"], groups: [{ label: "s", color: "#000", values: [null] }], empty: "No readings in this period." });
 	assert.match(h.innerHTML, /No readings in this period\./);
 });
+
+test("targets alone do not count as data", () => {
+	const h = host();
+	graphPaper(h, { labels: ["a", "b"], groups: [{ label: "s", color: "#000", values: [null, null], targets: [5, 5] }], empty: "No water meter readings." });
+	assert.match(h.innerHTML, /No water meter readings\./);
+});

@@ -72,3 +72,8 @@ class TestResourcesFetch(NoCommit, FrappeTestCase):
 		got = resources.fetch(days=90, farm=FARM)
 		self.assertEqual(got["meta"]["granularity"], "week")
 		self.assertEqual(len(got["meta"]["labels"]), len(got["intake"]["water"]))
+
+	def test_a_chosen_range_is_used(self):
+		got = resources.fetch(farm=FARM, from_date="2026-10-01", to_date="2026-10-07")
+		self.assertEqual((got["meta"]["start_date"], got["meta"]["end_date"]), ("2026-10-01", "2026-10-07"))
+		self.assertEqual(len(got["meta"]["labels"]), 7)

@@ -1894,3 +1894,10 @@ td i.swatch { display: inline-block; width: 10px; height: 10px; border-radius: 3
 	.wxx-f .select { min-width: 0; width: 100%; }
 	.wxx-f { flex: 1 1 140px; }
 }
+
+/* Water & Energy: stacked graph-paper charts share one x-axis per card */
+.r-gp-title { margin: 18px 0 2px; font: 600 13px var(--sans); color: var(--ink-2, var(--ink)); }
+.r-gp-title:first-of-type { margin-top: 4px; }
+.r-gp-title small { font-weight: 500; color: var(--ink-mute); margin-left: 6px; }
+.r-note { margin: 8px 2px 0; font-size: 12px; color: var(--ink-mute); }
+.r-note:empty { display: none; }

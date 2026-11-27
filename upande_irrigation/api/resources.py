@@ -121,13 +121,16 @@ def _hours(t):
 
 
 @frappe.whitelist()
-def fetch(days=30, farm=None, pump=None, section=None):
+def fetch(days=30, farm=None, pump=None, section=None, from_date=None, to_date=None):
 	try:
 		days = max(1, min(int(days), 3650))
 	except (TypeError, ValueError):
 		days = 30
-	end = getdate(nowdate())
-	start = add_days(end, -(days - 1))
+	end = getdate(to_date) if to_date else getdate(nowdate())
+	start = getdate(from_date) if from_date else add_days(end, -(days - 1))
+	if start > end:
+		start, end = end, start
+	days = (end - start).days + 1
 	gran = U.granularity(days)
 	slot_list = U.slots(start, end, gran)
 

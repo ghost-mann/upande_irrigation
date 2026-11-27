@@ -879,7 +879,14 @@ export function graphPaper(host, { labels, bars, groups = [], lines = [], refs =
 		...refs.map((r) => r.value),
 		...(band ? [...band.lo, ...band.hi] : []),
 	].filter((v) => v != null && !Number.isNaN(v));
-	if (!n || !all.length) {
+	/* targets and reference lines alone are not data: with no readings, say so */
+	const data = [
+		...(bars ? bars.values : []),
+		...groups.flatMap((g) => g.values || []),
+		...lines.flatMap((l) => l.values || []),
+		...(band ? band.lo : []),
+	].filter((v) => v != null && !Number.isNaN(v));
+	if (!n || !all.length || !data.length) {
 		host.innerHTML = `<div class="empty small">${esc(empty)}</div>`;
 		return;
 	}
@@ -959,7 +966,7 @@ export function graphPaper(host, { labels, bars, groups = [], lines = [], refs =
 					marks += `<rect class="gp-bar" x="${(x + 0.5).toFixed(1)}" y="${Math.min(base, top).toFixed(1)}" width="${Math.max(1, gw - 1).toFixed(1)}" height="${Math.max(1, Math.abs(base - top)).toFixed(1)}" rx="1.5" fill="${g.color}"${faded ? ` fill-opacity="0.4" stroke="${g.color}" stroke-width="1" stroke-dasharray="2 2"` : ""}/>`;
 				}
 				const t = g.targets && g.targets[i];
-				if (t != null) marks += targetTick(x - 1, gw + 1, y(t));
+				if (t != null && v != null) marks += targetTick(x - 1, gw + 1, y(t)); // no tick over an empty slot
 			});
 		});
 	}
