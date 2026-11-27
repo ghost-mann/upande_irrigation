@@ -16,3 +16,4 @@ upande_irrigation.patches.v1_0.retire_block_type
 upande_irrigation.patches.v1_0.ensure_app_roles
 upande_irrigation.patches.v1_0.add_reservoir_farm
 upande_irrigation.patches.v1_0.water_transfer_standard_farm
+upande_irrigation.patches.v1_0.link_transfer_pumps

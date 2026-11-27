@@ -47,7 +47,7 @@ class TestFlowRecords(NoCommit, FrappeTestCase):
 
 	def transfer(self, used, farm=FARM, day=None):
 		doc = frappe.get_doc({"doctype": "Water Transfer", "farm": farm, "date": day or self.today, "start_time": 5, "stop_time": 13,
-		                       "water_meter_reading_start": 0, "water_meter_reading_stop": used / 10, "water_used": used}
+		                       "water_meter_reading_start": 0, "water_meter_reading_stop": used}  # no pump: factor 1
 		                     ).insert(ignore_permissions=True)
 		self._made_wt.append(doc.name)
 		return doc

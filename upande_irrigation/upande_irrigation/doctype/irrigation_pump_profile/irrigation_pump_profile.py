@@ -31,3 +31,9 @@ class IrrigationPumpProfile(Document):
 			if other:
 				frappe.throw(f"{self.irrigation_section} already has an active pump ({other}). "
 				             "Mark that one inactive first: each reading must belong to one pump.")
+
+	def on_update(self):
+		if self.pump_role == INTAKE:
+			from upande_irrigation.patches.v1_0.link_transfer_pumps import link
+
+			link(self.farm)
