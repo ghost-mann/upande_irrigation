@@ -90,3 +90,40 @@ class TestWaterSource(FrappeTestCase):
 		frappe.db.set_value(DOCTYPE, p.name, {"pump_role": None, "water_source": None})
 		self.assertEqual(RS.pumps(self.FARM)[self.res]["source"], "Reservoir")
 		self.assertIsNone(RS.intake(self.FARM))
+
+
+class TestMeterAnchor(FrappeTestCase):
+	"""A pump carries its meters' multipliers and is the one active pump of its section."""
+
+	FARM = "_Test Anchor Farm"
+
+	@classmethod
+	def setUpClass(cls):
+		super().setUpClass()
+		from upande_irrigation.tests.helpers import make_farm, make_warehouse
+
+		make_farm(cls.FARM)
+		cls.sec = make_warehouse("_Test Anchor Section", is_group=1, farm=cls.FARM)
+
+	def setUp(self):
+		for name in frappe.get_all(DOCTYPE, filters={"farm": self.FARM}, pluck="name"):
+			frappe.delete_doc(DOCTYPE, name, force=True, ignore_permissions=True)
+
+	def pump(self, **kw):
+		return frappe.get_doc({"doctype": DOCTYPE, "farm": self.FARM, "irrigation_section": self.sec, **kw}).insert(ignore_permissions=True)
+
+	def test_multipliers_default_to_one(self):
+		p = self.pump(pump_name="_Anchor A")
+		self.assertEqual(p.water_meter_multiplier, 1)
+		self.assertEqual(p.electricity_meter_multiplier, 1)
+		self.assertEqual(p.is_active, 1)
+
+	def test_second_active_section_pump_is_rejected(self):
+		self.pump(pump_name="_Anchor A")
+		with self.assertRaises(frappe.ValidationError):
+			self.pump(pump_name="_Anchor B")
+
+	def test_an_inactive_duplicate_is_allowed(self):
+		self.pump(pump_name="_Anchor A")
+		b = self.pump(pump_name="_Anchor B", is_active=0)
+		self.assertEqual(b.is_active, 0)

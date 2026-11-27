@@ -2,7 +2,10 @@
 
 A Section pump drives one section's shifts and draws either from the reservoir or
 straight from the river. A Reservoir intake is the river pump that fills the
-reservoir; there is at most one per farm, and it serves no section."""
+reservoir; there is at most one per farm, and it serves no section.
+
+Every meter reading and Water Transfer belongs to a pump, so a section has at
+most one active pump, and the pump carries its meters' multipliers."""
 
 import frappe
 from frappe.model.document import Document
@@ -21,3 +24,10 @@ class IrrigationPumpProfile(Document):
 				frappe.throw(f"{self.farm} already has a Reservoir intake ({other}). A farm has one reservoir intake.")
 		elif not self.irrigation_section:
 			frappe.throw("A section pump needs its Section (Warehouse).")
+		elif self.is_active:
+			other = frappe.db.exists("Irrigation Pump Profile", {
+				"irrigation_section": self.irrigation_section, "is_active": 1,
+				"pump_role": ["!=", INTAKE], "name": ["!=", self.name or ""]})
+			if other:
+				frappe.throw(f"{self.irrigation_section} already has an active pump ({other}). "
+				             "Mark that one inactive first: each reading must belong to one pump.")

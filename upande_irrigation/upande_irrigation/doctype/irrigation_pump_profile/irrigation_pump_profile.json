@@ -12,6 +12,13 @@
   "water_source",
   "irrigation_section",
   "pump_name",
+  "is_active",
+  "section_break_meters",
+  "water_meter_multiplier",
+  "water_meter_serial",
+  "column_break_meters",
+  "electricity_meter_multiplier",
+  "electricity_meter_serial",
   "section_break_specs",
   "pump_flow_rate_m3_per_hr",
   "pump_kwh_per_hr",
@@ -71,6 +78,50 @@
    "fieldtype": "Data",
    "label": "Pump Name / ID",
    "description": "Optional friendly name for the pump"
+  },
+  {
+   "fieldname": "is_active",
+   "fieldtype": "Check",
+   "label": "Active",
+   "default": "1",
+   "in_list_view": 1,
+   "description": "Inactive pumps keep their history but drop out of pickers"
+  },
+  {
+   "fieldname": "section_break_meters",
+   "fieldtype": "Section Break",
+   "label": "Meters",
+   "description": "Readings are multiplied by these factors. The Lokitela reservoir water meter counts in 10 m³, so its factor is 10."
+  },
+  {
+   "fieldname": "water_meter_multiplier",
+   "fieldtype": "Float",
+   "label": "Water meter factor (m³ per unit)",
+   "default": "1",
+   "reqd": 1,
+   "precision": "3"
+  },
+  {
+   "fieldname": "water_meter_serial",
+   "fieldtype": "Data",
+   "label": "Water meter serial"
+  },
+  {
+   "fieldname": "column_break_meters",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "electricity_meter_multiplier",
+   "fieldtype": "Float",
+   "label": "Electricity meter factor (kWh per unit)",
+   "default": "1",
+   "reqd": 1,
+   "precision": "3"
+  },
+  {
+   "fieldname": "electricity_meter_serial",
+   "fieldtype": "Data",
+   "label": "Electricity meter serial"
   },
   {
    "fieldname": "section_break_specs",
@@ -178,7 +229,7 @@
  ],
  "index_web_pages_for_search": 1,
  "links": [],
- "modified": "2026-10-08 06:00:00.000000",
+ "modified": "2026-11-27 21:00:00.000000",
  "modified_by": "Administrator",
  "module": "Upande Irrigation",
  "name": "Irrigation Pump Profile",
@@ -199,5 +250,8 @@
  ],
  "sort_field": "modified",
  "sort_order": "DESC",
- "states": []
+ "states": [],
+ "title_field": "pump_name",
+ "show_title_field_in_link": 1,
+ "search_fields": "farm,irrigation_section"
 }
