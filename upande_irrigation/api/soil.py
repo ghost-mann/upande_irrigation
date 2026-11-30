@@ -102,21 +102,43 @@ def blocks(farm=None):
 
 
 @frappe.whitelist()
-def history(block, days=60):
-	days = max(7, min(cint(days) or 60, 730))
-	start = frappe.utils.add_days(getdate(today()), -days)
+def history(block, days=60, from_date=None, to_date=None):
+	"""A block's readings over a period: the daily 30/60 cm rows (manual or logger),
+	and, when the block has a linked logger whose uplinks the site keeps in
+	upande_sensors' Sensor Reading, that logger averaged per hour."""
+	end = getdate(to_date) if to_date else getdate(today())
+	start = getdate(from_date) if from_date else frappe.utils.add_days(end, -max(7, min(cint(days) or 60, 730)))
+	if start > end:
+		start, end = end, start
 	rows = frappe.get_all(
 		"Irrometer Reading",
-		filters={"irrigation_block": block, "date": [">=", start]},
+		filters={"irrigation_block": block, "date": ["between", [start, end]]},
 		fields=["date", "irrometer_1ft_reading as d30", "irrometer_2ft_reading as d60", "status",
 		        "source", "sensor", "parent"],
 		order_by="date desc, modified desc",
 		limit_page_length=0,
 	)
+	dev = frappe.db.get_value("Irrigation Block Profile", {"block": block}, "irrometer_sensor")
+	hourly = []
+	if dev and frappe.db.table_exists("Sensor Reading"):
+		hourly = frappe.db.sql(
+			"""SELECT DATE_FORMAT(`timestamp`, '%%Y-%%m-%%d %%H:00') AS t, ROUND(AVG(value), 1) AS v,
+			          ROUND(MIN(value), 1) AS lo, ROUND(MAX(value), 1) AS hi
+			   FROM `tabSensor Reading`
+			   WHERE deveui = %(dev)s AND `timestamp` BETWEEN %(a)s AND %(b)s
+			   GROUP BY 1 ORDER BY 1""",
+			{"dev": dev, "a": f"{start} 00:00:00", "b": f"{end} 23:59:59"},
+			as_dict=True,
+		)
 	st = BA.state(blocks=[block]).get(block) or {}
 	return {
 		"block": block,
+		"from": str(start),
+		"to": str(end),
 		"rows": rows,
+		"sensor": dev,
+		"hourly": hourly,
+		"dry_above_cb": DRY_ABOVE_CB,
 		# Shown beside the readings, labelled as the model's estimate, so the two can be compared.
 		"model": {k: st.get(k) for k in ("depletion_mm", "raw_mm", "taw_mm", "depletion_pct", "trigger_day")} if st else None,
 	}

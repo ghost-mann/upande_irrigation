@@ -31,11 +31,27 @@ export default {
 		this.show = "all";
 		this.section = "";
 		this.farm = ctx.filters.farm || "";
-		this.open = { block: hashParam("block"), mode: hashParam("block") ? "history" : "" };
+		this.open = { block: "", mode: "" };
+		this.histBlock = hashParam("block");
+		this.focusBlock = this.histBlock;
 		el.innerHTML = `
 ${pagehead("Soil water", "Irrometers", '<span id="sw-sub">Loading…</span>',
 	`<button class="btn ghost" id="sw-refresh" type="button">${icon("refresh")}Refresh</button>`)}
 <div class="status" id="sw-status"></div>
+<div class="card" id="sw-hcard">
+	<div class="card__head">
+		<h3>${icon("trend")}Reading history</h3>
+		<span class="meta">centibars over the sidebar's dates · daily rows from Weather Reading; the logger's own readings per hour where the site keeps them</span>
+	</div>
+	<div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin-bottom:8px">
+		<label class="list__meta" for="sw-hblock">Block</label>
+		<select class="select" id="sw-hblock" style="max-width:280px"></select>
+		<span class="list__meta" id="sw-hmeta"></span>
+	</div>
+	<div id="sw-hchart"></div>
+	<div id="sw-hhourly"></div>
+	<div id="sw-htable"></div>
+</div>
 <div class="card">
 	<div class="card__head">
 		<h3>${icon("drop")}Latest reading per block</h3>
@@ -66,8 +82,14 @@ ${pagehead("Soil water", "Irrometers", '<span id="sw-sub">Loading…</span>',
 		el.querySelector("#sw-farm").addEventListener("change", (e) => {
 			this.farm = e.target.value;
 			this.section = "";
+			this.histBlock = "";
 			this.fillSelects();
 			this.render();
+			this.loadHistory();
+		});
+		el.querySelector("#sw-hblock").addEventListener("change", (e) => {
+			this.histBlock = e.target.value;
+			this.loadHistory();
 		});
 		this.unsubscribe = ctx.onFilterChange((f) => {
 			this.farm = f.farm || "";
@@ -96,11 +118,11 @@ ${pagehead("Soil water", "Irrometers", '<span id="sw-sub">Loading…</span>',
 			statusStrip(status, `Could not load soil readings: ${err.message}`);
 			return;
 		}
-		if (this.open.block && !this.focused) {
+		if (this.focusBlock) {
 			/* Arrived from a link to one block: narrow to its farm and section so
 			 * the row is on screen, not on page 4 of All farms. */
-			this.focused = true;
-			const r = this.data.rows.find((x) => x.block === this.open.block);
+			const r = this.data.rows.find((x) => x.block === this.focusBlock);
+			this.focusBlock = "";
 			if (r) {
 				this.farm = r.farm || "";
 				this.section = r.section || "";
@@ -108,7 +130,7 @@ ${pagehead("Soil water", "Irrometers", '<span id="sw-sub">Loading…</span>',
 		}
 		this.fillSelects();
 		this.render();
-		if (this.open.block && this.open.mode === "history") this.loadHistory(this.open.block);
+		this.loadHistory();
 	},
 
 	fillSelects() {
@@ -125,6 +147,12 @@ ${pagehead("Soil water", "Irrometers", '<span id="sw-sub">Loading…</span>',
 		sel.innerHTML = `<option value="">All sections</option>${secs
 			.map((x) => `<option value="${charts.esc(x)}"${x === this.section ? " selected" : ""}>${charts.esc(sectionLabel(x))}</option>`)
 			.join("")}`;
+		if (!this.histBlock || !inFarm.some((r) => r.block === this.histBlock)) {
+			this.histBlock = (inFarm.find((r) => r.date) || inFarm[0] || {}).block || "";
+		}
+		this.el.querySelector("#sw-hblock").innerHTML = inFarm
+			.map((r) => `<option value="${charts.esc(r.block)}"${r.block === this.histBlock ? " selected" : ""}>${charts.esc(r.label)}${this.farm ? "" : ` · ${charts.esc(r.farm || "")}`}${r.date ? ` — ${charts.fmtNum(r.d30)} cb` : " — no reading"}</option>`)
+			.join("");
 		const read = inFarm.filter((r) => r.date);
 		const fresh = read.filter((r) => !r.stale);
 		this.el.querySelector("#sw-sub").textContent =
@@ -175,7 +203,6 @@ ${pagehead("Soil water", "Irrometers", '<span id="sw-sub">Loading…</span>',
 		let extra = "";
 		if (open === "enter") extra = this.enterForm(r);
 		else if (open === "link") extra = this.linkForm(r);
-		else if (open === "history") extra = `<div id="sw-hist" data-nopage>${this.histHtml || '<div class="list__meta">Loading…</div>'}</div>`;
 		return `<tr>
 	<td><b>${charts.esc(r.label)}</b></td>
 	${this.farm ? "" : `<td>${charts.esc(r.farm || "")}</td>`}
@@ -228,12 +255,17 @@ ${pagehead("Soil water", "Irrometers", '<span id="sw-sub">Loading…</span>',
 			this.open = { block: "", mode: "" };
 			return this.render();
 		}
+		if (act === "history") {
+			this.histBlock = block;
+			this.el.querySelector("#sw-hblock").value = block;
+			this.loadHistory();
+			this.el.querySelector("#sw-hcard").scrollIntoView({ behavior: "smooth", block: "start" });
+			return;
+		}
 		if (act === "unlink") return this.save("upande_irrigation.api.soil.link_sensor", { block, dev_eui: "" }, "Sensor unlinked.");
 		const same = this.open.block === block && this.open.mode === act;
 		this.open = same ? { block: "", mode: "" } : { block, mode: act };
-		this.histHtml = "";
 		this.render();
-		if (!same && act === "history") this.loadHistory(block);
 		if (!same && act === "link") {
 			const f = this.el.querySelector('form[data-form="link"]');
 			f.pick.addEventListener("change", () => {
@@ -274,33 +306,84 @@ ${pagehead("Soil water", "Irrometers", '<span id="sw-sub">Loading…</span>',
 		return true;
 	},
 
-	async loadHistory(block) {
-		const { api, charts } = this.ctx;
-		let data;
-		try {
-			({ data } = await api.get("upande_irrigation.api.soil.history", { block, days: 60 }));
-		} catch (err) {
-			this.histHtml = `<div class="alert hot">${charts.esc(err.message)}</div>`;
-			const h = this.el.querySelector("#sw-hist");
-			if (h) h.innerHTML = this.histHtml;
+	async loadHistory() {
+		const { api, charts, filters } = this.ctx;
+		const block = this.histBlock;
+		const meta = this.el.querySelector("#sw-hmeta");
+		const chart = this.el.querySelector("#sw-hchart");
+		const hourly = this.el.querySelector("#sw-hhourly");
+		const table = this.el.querySelector("#sw-htable");
+		if (!block) {
+			chart.innerHTML = '<div class="empty">No blocks.</div>';
+			hourly.innerHTML = table.innerHTML = meta.textContent = "";
 			return;
 		}
-		const n = (v) => (v == null || v === 0 ? "" : charts.fmtNum(v));
+		const seq = (this.histSeq = (this.histSeq || 0) + 1);
+		let data;
+		try {
+			({ data } = await api.get("upande_irrigation.api.soil.history", { block, from_date: filters.from, to_date: filters.to }));
+		} catch (err) {
+			chart.innerHTML = `<div class="alert hot">${charts.esc(err.message)}</div>`;
+			return;
+		}
+		if (seq !== this.histSeq) return; // a newer pick is already loading
+
+		/* one point per day; a day with two rows keeps the newest (rows come newest first) */
+		const byDay = {};
+		data.rows.forEach((r) => {
+			const k = String(r.date);
+			if (!byDay[k]) byDay[k] = r;
+		});
+		const days = [];
+		for (let d = new Date(`${data.from}T00:00:00`); d <= new Date(`${data.to}T00:00:00`); d.setDate(d.getDate() + 1)) {
+			days.push(`${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`);
+		}
+		const val = (v) => (v == null || v === 0 ? null : v);
+		const refs = [{ value: data.dry_above_cb, label: `Dry above ${data.dry_above_cb} cb`, color: "#c4302b" }];
+		charts.graphPaper(chart, {
+			labels: days.map((d) => charts.fmtDate(d)),
+			lines: [
+				{ label: "30 cm", color: "#228883", width: 2.5, values: days.map((d) => val(byDay[d] && byDay[d].d30)) },
+				{ label: "60 cm", color: "#7d4a72", dash: "5 3", values: days.map((d) => val(byDay[d] && byDay[d].d60)) },
+			],
+			refs,
+			unit: "cb",
+			yTitle: "cb",
+			W: 1200,
+			H: 260,
+			empty: "No readings for this block in this period.",
+		});
+		if (data.hourly && data.hourly.length) {
+			charts.graphPaper(hourly, {
+				labels: data.hourly.map((h) => h.t.slice(5)),
+				lines: [{ label: "Logger, hourly mean", color: "#228883", values: data.hourly.map((h) => h.v) }],
+				refs,
+				unit: "cb",
+				yTitle: "cb (hourly)",
+				W: 1200,
+				H: 220,
+			});
+		} else {
+			hourly.innerHTML = data.sensor
+				? '<p class="list__meta">A logger is linked, but this site keeps none of its individual readings (no Sensor Reading rows in this period) — the daily values above are what was recorded.</p>'
+				: "";
+		}
 		const m = data.model;
-		const model = m
-			? `<p class="list__meta" style="margin:0 0 6px">Balance model (estimate, not a reading): deficit ${charts.fmtNum(m.depletion_mm)} mm of a ${charts.fmtNum(m.raw_mm)} mm allowance (${charts.fmtNum(m.depletion_pct)} % of available water).</p>`
-			: "";
-		this.histHtml = `${model}${
+		const n = (v) => (v == null || v === 0 ? "" : charts.fmtNum(v));
+		meta.textContent = `${data.rows.length} daily reading${data.rows.length === 1 ? "" : "s"} · ${charts.fmtDate(data.from)} – ${charts.fmtDate(data.to)}${data.sensor ? ` · logger ${data.sensor}` : ""}`;
+		table.innerHTML = `${
+			m
+				? `<p class="list__meta" style="margin:8px 0">Balance model (an estimate, not a reading): deficit ${charts.fmtNum(m.depletion_mm)} mm of a ${charts.fmtNum(m.raw_mm)} mm allowance (${charts.fmtNum(m.depletion_pct)} % of available water).</p>`
+				: ""
+		}${
 			data.rows.length
-				? `<table class="table"><thead><tr><th>Date</th><th class="num">30 cm</th><th class="num">60 cm</th><th>Status</th><th>Source</th><th></th></tr></thead><tbody>${data.rows
+				? `<div class="tablewrap"><table class="table"><thead><tr><th>Date</th><th class="num">30 cm</th><th class="num">60 cm</th><th>Status</th><th>Source</th><th></th></tr></thead><tbody>${data.rows
 						.map(
 							(r) => `<tr><td>${charts.esc(charts.fmtDate(r.date))}</td><td class="num">${n(r.d30)}</td><td class="num">${n(r.d60)}</td><td>${charts.esc(r.status || "")}</td><td>${charts.esc(r.source || "Manual")}${r.sensor ? ` <span class="list__meta">${charts.esc(r.sensor)}</span>` : ""}</td><td><a href="/app/weather-reading/${encodeURIComponent(r.parent)}" target="_blank" rel="noopener">Weather Reading</a></td></tr>`
 						)
-						.join("")}</tbody></table>`
-				: '<div class="list__meta">No readings in the last 60 days.</div>'
+						.join("")}</tbody></table></div>`
+				: ""
 		}`;
-		const h = this.el.querySelector("#sw-hist");
-		if (h) h.innerHTML = this.histHtml;
 	},
 
 	unmount() {
