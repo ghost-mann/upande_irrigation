@@ -25,7 +25,7 @@ ${pagehead("Water in vs used", "Meters", '<span id="wa-sub">Loading…</span>',
 <div class="status" id="wa-status"></div>
 <div class="card">
 	<div class="card__head"><h3>${icon("flow")}Where the water went</h3><span class="meta">over the sidebar's dates · arrow width = m³ · dashed = no meter reading in the period</span></div>
-	<div id="wa-c-sankey"></div>
+	<div id="wa-c-sankey" class="tablewrap scroll flowwrap"></div>
 </div>
 <div class="card">
 	<div class="card__head"><h3>${icon("trend")}Intake vs used</h3><span class="meta">m³ per <span data-gran>period</span> · a gap is a period with no record, not zero</span></div>
@@ -288,7 +288,7 @@ ${pagehead("Water in vs used", "Meters", '<span id="wa-sub">Loading…</span>',
 <text x="${SX + 12}" y="${y + 38}" class="gp-tick" style="font-size:12px">${esc(fmt(x.m3))}${esc(share)}</text>`;
 			});
 			return `<div style="margin-bottom:12px"><div class="list__meta" style="margin-bottom:4px"><b>${esc(farm)}</b> · used ${esc(fmt(used))}${inflow ? ` · used ÷ intake ${used == null ? "—" : Math.round((100 * used) / inflow) + "%"}` : ""}</div>
-<svg viewBox="0 0 ${W} ${H}" style="width:100%;height:auto;max-height:${H}px" role="img" aria-label="Water flow for ${esc(farm)}">${svg}</svg></div>`;
+<svg viewBox="0 0 ${W} ${H}" style="width:100%;min-width:860px;height:auto;max-height:${H}px" role="img" aria-label="Water flow for ${esc(farm)}">${svg}</svg></div>`;
 		}).join("");
 	},
 

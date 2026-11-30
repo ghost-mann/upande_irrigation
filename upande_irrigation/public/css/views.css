@@ -1920,3 +1920,9 @@ td i.swatch { display: inline-block; width: 10px; height: 10px; border-radius: 3
 		animation: none;
 	}
 }
+
+/* The flow diagram scrolls like a table: a fixed-height box (one farm and a
+ * half visible), and sideways on narrow screens rather than shrinking text. */
+.tablewrap.scroll.flowwrap {
+	max-height: 460px;
+}
