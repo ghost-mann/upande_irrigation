@@ -33,7 +33,12 @@
   "cb_derived",
   "awc_mm_per_m",
   "taw_mm",
-  "raw_mm"
+  "raw_mm",
+  "sb_sensor",
+  "irrometer_sensor",
+  "irrometer_sensor_name",
+  "cb_sensor",
+  "irrometer_depth_cm"
  ],
  "fields": [
   {
@@ -159,7 +164,7 @@
   {
    "fieldname": "application_efficiency",
    "fieldtype": "Float",
-   "label": "Application efficiency (0\u20131)"
+   "label": "Application efficiency (0–1)"
   },
   {
    "fieldname": "sb_derived",
@@ -184,7 +189,7 @@
   {
    "fieldname": "block_flow_m3_hr",
    "fieldtype": "Float",
-   "label": "Block flow (m\u00b3/h)",
+   "label": "Block flow (m³/h)",
    "read_only": 1,
    "precision": "2"
   },
@@ -209,13 +214,40 @@
   {
    "fieldname": "raw_mm",
    "fieldtype": "Float",
-   "label": "RAW \u2014 irrigate at (mm)",
+   "label": "RAW — irrigate at (mm)",
    "read_only": 1,
    "precision": "1"
+  },
+  {
+   "fieldname": "sb_sensor",
+   "fieldtype": "Section Break",
+   "label": "Soil sensor"
+  },
+  {
+   "fieldname": "irrometer_sensor",
+   "fieldtype": "Data",
+   "label": "Irrometer sensor (DevEUI)",
+   "description": "The LoRaWAN logger that reports this block's tensiometer. Leave blank to enter readings by hand."
+  },
+  {
+   "fieldname": "irrometer_sensor_name",
+   "fieldtype": "Data",
+   "label": "Sensor name"
+  },
+  {
+   "fieldname": "cb_sensor",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "irrometer_depth_cm",
+   "fieldtype": "Select",
+   "label": "Sensor depth (cm)",
+   "options": "30\n60",
+   "default": "30"
   }
  ],
  "links": [],
- "modified": "2026-09-28 06:00:00.000000",
+ "modified": "2026-11-30 21:30:00.000000",
  "modified_by": "Administrator",
  "module": "Upande Irrigation",
  "name": "Irrigation Block Profile",

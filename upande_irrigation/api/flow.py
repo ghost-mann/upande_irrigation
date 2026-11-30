@@ -64,6 +64,7 @@ def log_irrometer(block, d30, d60=None, date=None):
 		"irrometer_1ft_reading": d30,
 		"irrometer_2ft_reading": frappe.utils.flt(d60) if d60 not in (None, "") else 0,
 		"status": "Dry" if d30 > DRY_ABOVE_CB else "Wet",
+		"source": "Manual",
 	})
 	wr.flags.ignore_permissions = True
 	wr.save()

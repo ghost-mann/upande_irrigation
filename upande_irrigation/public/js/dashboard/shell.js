@@ -24,7 +24,7 @@ const [api, charts] = await Promise.all([
 	import(`./charts.js${ASSET_VERSION}`),
 ]);
 
-const DEFAULT_VIEW = "overview";
+const DEFAULT_VIEW = "today";
 
 const ICONS = {
 	overview:
@@ -39,6 +39,11 @@ const ICONS = {
 	control:
 		'<line x1="4" y1="21" x2="4" y2="14"/><line x1="4" y1="10" x2="4" y2="3"/><line x1="12" y1="21" x2="12" y2="12"/><line x1="12" y1="8" x2="12" y2="3"/><line x1="20" y1="21" x2="20" y2="16"/><line x1="20" y1="12" x2="20" y2="3"/><line x1="1" y1="14" x2="7" y2="14"/><line x1="9" y1="8" x2="15" y2="8"/><line x1="17" y1="16" x2="23" y2="16"/>',
 	flow: '<circle cx="5" cy="6" r="2.5"/><circle cx="19" cy="6" r="2.5"/><circle cx="12" cy="18" r="2.5"/><path d="M7.5 6h9M6.3 8.2l4.4 7.6M17.7 8.2l-4.4 7.6"/>',
+	today:
+		'<rect x="3" y="4" width="18" height="18" rx="2"/><line x1="3" y1="10" x2="21" y2="10"/><polyline points="8 15 11 18 16 13"/>',
+	soil: '<path d="M2 18h20"/><path d="M4 22h16"/><path d="M12 14V3"/><path d="M9 6l3-3 3 3"/>',
+	water: '<path d="M12 2.69l5.66 5.66a8 8 0 1 1-11.31 0z"/><path d="M8 14h8M12 10v8"/>',
+	setup: '<line x1="8" y1="6" x2="21" y2="6"/><line x1="8" y1="12" x2="21" y2="12"/><line x1="8" y1="18" x2="21" y2="18"/><circle cx="4" cy="6" r="1"/><circle cx="4" cy="12" r="1"/><circle cx="4" cy="18" r="1"/>',
 	desk: '<rect x="2" y="3" width="20" height="14" rx="2"/><line x1="8" y1="21" x2="16" y2="21"/><line x1="12" y1="17" x2="12" y2="21"/>',
 	drop: '<path d="M12 2.69l5.66 5.66a8 8 0 1 1-11.31 0z"/>',
 	alert: '<path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/>',
@@ -62,19 +67,29 @@ export function icon(name, extra = "") {
 	return `<svg viewBox="0 0 24 24" ${extra}>${ICONS[name] || ""}</svg>`;
 }
 
-/* Sidebar order. The separator splits "look at the data" from "act on it". */
+/* Sidebar order, grouped by the job a manager comes to do. A "__group__" entry
+ * is a plain heading; the views under it are its entries. */
 const NAV = [
-	["overview", "Overview"],
+	["today", "Today"],
+	["__group__", "Weather"],
+	["weather", "Daily weather"],
+	["compare", "Compare years"],
+	["__group__", "Soil water"],
+	["soil", "Irrometers by block"],
+	["__group__", "Schedule & plan"],
 	["planner", "Irrigation plan"],
-	["weather", "Weather"],
-	["compare", "Compare"],
-	["iot", "IoT Sensors"],
-	["resources", "Water & Energy"],
-	["map", "Field Map"],
-	["__sep__"],
-	["now", "Irrigation Now"],
-	["control", "Valve Control"],
+	["now", "Irrigation now"],
+	["overview", "Week at a glance"],
+	["__group__", "Water in vs used"],
+	["water", "Intake vs usage"],
+	["resources", "Water & energy charts"],
+	["__group__", "Field"],
+	["map", "Field map"],
 	["flow", "Water flow"],
+	["control", "Valve control"],
+	["iot", "IoT sensors"],
+	["__group__", "Setup"],
+	["setup", "Records & settings"],
 ];
 
 const PERIODS = [
@@ -143,6 +158,7 @@ export class Shell {
 	render() {
 		const nav = NAV.map(([id, label]) => {
 			if (id === "__sep__") return '<div class="side__sep"></div>';
+			if (id === "__group__") return `<div class="side__group">${charts.esc(label)}</div>`;
 			if (!this.views.has(id)) return "";
 			return `<a class="side__link${this.activeId === id ? " on" : ""}" data-view="${id}" href="#${id}" title="${label}">${icon(id)}<span>${label}</span><span class="n" data-count="${id}"></span></a>`;
 		}).join("");

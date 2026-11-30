@@ -198,14 +198,14 @@ def fetch(days=30, farm=None, pump=None, section=None, from_date=None, to_date=N
 		last = mine[-1].date if mine else next(iter(frappe.get_all(
 			"Water Transfer", filters={"pump": p.name, "docstatus": ["<", 2]}, pluck="date",
 			order_by="date desc", limit=1)), None)
-		coverage.append(_cov(p.label, "Water Transfer", last, len(mine), end))
+		coverage.append(_cov(p.label, "Water Transfer", last, len(mine), end, p.name))
 	for p in section_pumps:
 		if not p.is_active:
 			continue
 		for label, rows, dtname in (("Water meter", water, "Water Meter Reading"), ("Electricity meter", elec, "Electricity Meter Reading")):
 			mine = [r for r in rows if r.key == p.name]
 			last = mine[-1].date if mine else None
-			coverage.append(_cov(f"{p.label} · {label}", dtname, last, len([r for r in mine if in_range(r)]), end))
+			coverage.append(_cov(f"{p.label} · {label}", dtname, last, len([r for r in mine if in_range(r)]), end, p.name))
 
 	flagged = [
 		{"doctype": "Water Transfer", "name": r.name, "date": _s(r.date), "pump": _plabel(by_name, r.pump),
@@ -231,7 +231,7 @@ def fetch(days=30, farm=None, pump=None, section=None, from_date=None, to_date=N
 			"labels": [s[1] for s in slot_list], "keys": [s[0] for s in slot_list],
 			"farm": farm, "pump": pump,
 		},
-		"pumps": [{"name": p.name, "label": p.label, "short": p.short, "role": p.pump_role, "section": p.irrigation_section,
+		"pumps": [{"name": p.name, "farm": p.farm, "label": p.label, "short": p.short, "role": p.pump_role, "section": p.irrigation_section,
 		           "source": p.water_source, "active": p.is_active, "water_factor": p.water_meter_multiplier,
 		           "elec_factor": p.electricity_meter_multiplier, "flow": p.pump_flow_rate_m3_per_hr,
 		           "kwh_hr": p.pump_kwh_per_hr, "water_target": p.water_target_m3_per_week,
@@ -250,7 +250,7 @@ def fetch(days=30, farm=None, pump=None, section=None, from_date=None, to_date=N
 		"coverage": coverage,
 		"flagged": flagged,
 		"tables": {
-			"transfers": [{"name": r.name, "date": _s(r.date), "source": r.source, "pump": _plabel(by_name, r.pump),
+			"transfers": [{"name": r.name, "date": _s(r.date), "source": r.source, "pump": _plabel(by_name, r.pump), "pump_name": r.pump, "farm": r.farm,
 			               "start": r.get("start_time"), "stop": r.get("stop_time"), "hours": r.hours,
 			               "water": r.water_used, "elec": r.electricity_used, "flag": r.flag} for r in reversed(tr)],
 			"water": table(water),
@@ -264,6 +264,6 @@ def _plabel(by_name, key):
 	return p.label if p else (UNASSIGNED if key == UNASSIGNED else None)
 
 
-def _cov(label, doctype, last, count, end):
-	return {"label": label, "doctype": doctype, "last": _s(getdate(last)) if last else None,
+def _cov(label, doctype, last, count, end, pump=None):
+	return {"label": label, "doctype": doctype, "pump": pump, "last": _s(getdate(last)) if last else None,
 	        "days_since": (getdate(end) - getdate(last)).days if last else None, "count": count}

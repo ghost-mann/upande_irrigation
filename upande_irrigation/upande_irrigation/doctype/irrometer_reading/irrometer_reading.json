@@ -347,6 +347,22 @@
    "translatable": 0,
    "unique": 0,
    "width": null
+  },
+  {
+   "fieldname": "source",
+   "fieldtype": "Select",
+   "label": "Source",
+   "options": "Manual\nSensor",
+   "default": "Manual",
+   "in_list_view": 1,
+   "columns": 1
+  },
+  {
+   "fieldname": "sensor",
+   "fieldtype": "Data",
+   "label": "Sensor (DevEUI)",
+   "read_only": 1,
+   "description": "Set when the reading came from a logger"
   }
  ],
  "force_re_route_to_default_view": 0,
@@ -368,7 +384,7 @@
  "make_attachments_public": 0,
  "max_attachments": 0,
  "migration_hash": "9d4e1fc30cc51dacfe300058d755c2ca",
- "modified": "2026-07-30 09:44:24.288552",
+ "modified": "2026-11-30 21:30:00.000000",
  "module": "Upande Irrigation",
  "name": "Irrometer Reading",
  "naming_rule": "",
