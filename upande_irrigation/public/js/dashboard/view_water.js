@@ -24,6 +24,10 @@ ${pagehead("Water in vs used", "Meters", '<span id="wa-sub">Loading…</span>',
 	 <a class="btn ghost" href="${newDocUrl("Electricity Meter Reading")}" target="_blank" rel="noopener">+ Electricity meter</a>`)}
 <div class="status" id="wa-status"></div>
 <div class="card">
+	<div class="card__head"><h3>${icon("flow")}Where the water went</h3><span class="meta">over the sidebar's dates · arrow width = m³ · dashed = no meter reading in the period</span></div>
+	<div id="wa-c-sankey"></div>
+</div>
+<div class="card">
 	<div class="card__head"><h3>${icon("trend")}Intake vs used</h3><span class="meta">m³ per <span data-gran>period</span> · a gap is a period with no record, not zero</span></div>
 	<div id="wa-c-flow"></div>
 </div>
@@ -91,6 +95,7 @@ ${pagehead("Water in vs used", "Meters", '<span id="wa-sub">Loading…</span>',
 			ie: d.intake.elec[i], se: sElec[i], hours: d.intake.hours[i],
 		}));
 		this.charts(d, rows, pct);
+		this.flowDiagram(d);
 		this.el.querySelector("#wa-periods").innerHTML = `<div class="tablewrap scroll"><table class="table">
 	<thead><tr><th>Period</th><th class="num">Intake m³</th><th class="num">Used m³ (all sections)</th><th class="num">Drawn from reservoir m³</th><th class="num">Used ÷ intake</th><th class="num">Intake pump h</th><th class="num">Intake kWh</th><th class="num">Intake m³/kWh</th><th class="num">Section kWh</th></tr></thead>
 	<tbody>${rows
@@ -199,6 +204,92 @@ ${pagehead("Water in vs used", "Meters", '<span id="wa-sub">Loading…</span>',
 			unit: "m³", yTitle: "m³",
 			empty: "No meter readings in this period.",
 		});
+	},
+
+	/* River → main pump → reservoir → reservoir-fed sections, and river → the
+	 * sections pumped straight from the river. One diagram per farm, built from
+	 * the pump profiles (role + water source), so a farm's real layout is drawn. */
+	flowDiagram(d) {
+		const { charts } = this.ctx;
+		const host = this.el.querySelector("#wa-c-sankey");
+		const esc = charts.esc;
+		const fmt = (v) => (v == null ? "no reading" : `${charts.fmtNum(v, 0)} m³`);
+		const tr = d.tables.transfers || [];
+		const farms = [...new Set(d.pumps.filter((p) => p.active).map((p) => p.farm))].sort();
+		if (!farms.length) {
+			host.innerHTML = '<div class="empty">No pump profiles — add the main pump and each section pump to draw the flow.</div>';
+			return;
+		}
+		const reduced = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+		host.innerHTML = farms.map((farm) => {
+			const pumps = d.pumps.filter((p) => p.active && p.farm === farm);
+			const intakes = pumps.filter((p) => p.role === "Reservoir intake");
+			const inflow = intakes.length
+				? tr.filter((x) => intakes.some((p) => p.name === x.pump_name) || (!x.pump_name && x.farm === farm)).reduce((a, x) => a + (x.water || 0), 0)
+				: null;
+			const secs = pumps.filter((p) => p.role !== "Reservoir intake").map((p) => {
+				const s = d.sections.find((x) => x.key === p.name);
+				const has = s && (s.water || []).some((v) => v != null);
+				return { label: p.short, pump: p.label, source: p.source || "Reservoir", m3: has ? s.water_total : null };
+			});
+			const fromRes = secs.filter((x) => x.source !== "River direct");
+			const direct = secs.filter((x) => x.source === "River direct");
+			const drawn = fromRes.some((x) => x.m3 != null) ? fromRes.reduce((a, x) => a + (x.m3 || 0), 0) : null;
+			const used = secs.some((x) => x.m3 != null) ? secs.reduce((a, x) => a + (x.m3 || 0), 0) : null;
+			const fromRiver = (inflow || 0) + direct.reduce((a, x) => a + (x.m3 || 0), 0);
+
+			/* geometry */
+			const W = 1100, rowH = 64, top = 30;
+			const right = [...fromRes, ...direct];
+			const H = Math.max(240, top + right.length * rowH + 40);
+			const maxV = Math.max(1, inflow || 0, ...right.map((x) => x.m3 || 0));
+			const width = (v) => (v == null || v <= 0 ? 2 : Math.max(3, Math.min(34, (34 * v) / maxV)));
+			const RX = 30, RW = 150, MX = 430, MW = 190, SX = 860, SW = 210;
+			const resY = top + Math.max(0, (fromRes.length * rowH) / 2 - 45), resH = 90;
+			const riverY = top, riverH = H - top - 20;
+			const ys = right.map((_, i) => top + i * rowH);
+			/* A solid band sized by m³, with a thin moving line on top when water was
+			 * recorded; dashed grey when the period has no reading. The label sits by
+			 * the arrow's end (atEnd) so several arrows leaving one box stay legible. */
+			const link = (x1, y1, x2, y2, v, label, atEnd) => {
+				const w = width(v), mx = (x1 + x2) / 2;
+				const d = `M${x1},${y1} C${mx},${y1} ${mx},${y2} ${x2},${y2}`;
+				const band = v == null
+					? `<path d="${d}" fill="none" stroke="var(--ink-mute, #8a8780)" stroke-opacity="0.6" stroke-width="2" stroke-dasharray="4 5"/>`
+					: `<path d="${d}" fill="none" stroke="#228883" stroke-opacity="0.35" stroke-width="${w}"/>${reduced ? "" : `<path d="${d}" fill="none" stroke="#228883" stroke-width="2" class="wf-flow"/>`}`;
+				const text = atEnd
+					? `<text x="${x2 - 10}" y="${y2 - Math.max(w / 2, 2) - 6}" text-anchor="end" class="gp-tick" style="font-size:12px">${esc(label)}</text>`
+					: `<text x="${mx}" y="${(y1 + y2) / 2 - w / 2 - 6}" text-anchor="middle" class="gp-tick" style="font-size:12px">${esc(label)}</text>`;
+				return band + text;
+			};
+			let svg = "";
+			// river
+			svg += `<rect x="${RX}" y="${riverY}" width="${RW}" height="${riverH}" rx="8" fill="#228883" fill-opacity="0.12" stroke="#228883"/>
+<text x="${RX + RW / 2}" y="${riverY + 24}" text-anchor="middle" style="font:600 14px var(--sans)">River</text>
+<text x="${RX + RW / 2}" y="${riverY + 44}" text-anchor="middle" class="gp-tick" style="font-size:12px">${esc(fmt(fromRiver || null))} taken</text>`;
+			// reservoir + main pump link
+			if (intakes.length || fromRes.length) {
+				const lost = inflow != null && drawn != null ? inflow - drawn : null;
+				svg += link(RX + RW, resY + resH / 2, MX, resY + resH / 2, inflow, `${intakes.map((p) => p.label).join(", ") || "Main pump"} · ${fmt(inflow)}`);
+				svg += `<rect x="${MX}" y="${resY}" width="${MW}" height="${resH}" rx="8" fill="#7d4a72" fill-opacity="0.10" stroke="#7d4a72"/>
+<text x="${MX + MW / 2}" y="${resY + 22}" text-anchor="middle" style="font:600 14px var(--sans)">Reservoir</text>
+<text x="${MX + MW / 2}" y="${resY + 42}" text-anchor="middle" class="gp-tick" style="font-size:12px">in ${esc(fmt(inflow))} · out ${esc(fmt(drawn))}</text>
+<text x="${MX + MW / 2}" y="${resY + 62}" text-anchor="middle" class="gp-tick" style="font-size:12px">${lost == null ? "balance needs both" : lost >= 0 ? `${esc(charts.fmtNum(lost, 0))} m³ stored or lost` : `${esc(charts.fmtNum(-lost, 0))} m³ more out than in`}</text>`;
+			}
+			// sections
+			right.forEach((x, i) => {
+				const y = ys[i], cy = y + 24;
+				const fromX = x.source === "River direct" ? RX + RW : MX + MW;
+				const fromY = x.source === "River direct" ? Math.min(riverY + riverH - 20, cy) : resY + resH / 2;
+				svg += link(fromX, fromY, SX, cy, x.m3, `${fmt(x.m3)}${x.source === "River direct" ? " · straight from the river" : ""}`, true);
+				const share = used && x.m3 != null ? ` · ${Math.round((100 * x.m3) / used)}% of use` : "";
+				svg += `<rect x="${SX}" y="${y}" width="${SW}" height="48" rx="8" fill="#d9a514" fill-opacity="0.12" stroke="#d9a514"/>
+<text x="${SX + 12}" y="${y + 20}" style="font:600 13px var(--sans)">${esc(x.label)} section</text>
+<text x="${SX + 12}" y="${y + 38}" class="gp-tick" style="font-size:12px">${esc(fmt(x.m3))}${esc(share)}</text>`;
+			});
+			return `<div style="margin-bottom:12px"><div class="list__meta" style="margin-bottom:4px"><b>${esc(farm)}</b> · used ${esc(fmt(used))}${inflow ? ` · used ÷ intake ${used == null ? "—" : Math.round((100 * used) / inflow) + "%"}` : ""}</div>
+<svg viewBox="0 0 ${W} ${H}" style="width:100%;height:auto;max-height:${H}px" role="img" aria-label="Water flow for ${esc(farm)}">${svg}</svg></div>`;
+		}).join("");
 	},
 
 	unmount() {},

@@ -1901,3 +1901,22 @@ td i.swatch { display: inline-block; width: 10px; height: 10px; border-radius: 3
 .r-gp-title small { font-weight: 500; color: var(--ink-mute); margin-left: 6px; }
 .r-note { margin: 8px 2px 0; font-size: 12px; color: var(--ink-mute); }
 .r-note:empty { display: none; }
+
+/* Intake vs usage — "Where the water went": slow dashes moving along each link
+ * that carried water. Off for reduced motion (the view also skips the class). */
+.wf-flow {
+	stroke-dasharray: 10 8;
+	animation: wf-move 2.4s linear infinite;
+}
+
+@keyframes wf-move {
+	to {
+		stroke-dashoffset: -36;
+	}
+}
+
+@media (prefers-reduced-motion: reduce) {
+	.wf-flow {
+		animation: none;
+	}
+}
