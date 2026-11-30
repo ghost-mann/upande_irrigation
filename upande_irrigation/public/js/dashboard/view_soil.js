@@ -30,6 +30,7 @@ export default {
 		this.el = el;
 		this.show = "all";
 		this.section = "";
+		this.farm = ctx.filters.farm || "";
 		this.open = { block: hashParam("block"), mode: hashParam("block") ? "history" : "" };
 		el.innerHTML = `
 ${pagehead("Soil water", "Irrometers", '<span id="sw-sub">Loading…</span>',
@@ -48,6 +49,8 @@ ${pagehead("Soil water", "Irrometers", '<span id="sw-sub">Loading…</span>',
 			<button type="button" data-show="dry">Dry</button>
 			<button type="button" data-show="sensor">Sensor linked</button>
 		</div>
+		<label class="list__meta" for="sw-farm">Farm</label>
+		<select class="select" id="sw-farm" style="max-width:220px"><option value="">All farms</option></select>
 		<select class="select" id="sw-section" style="max-width:200px"><option value="">All sections</option></select>
 	</div>
 	<div id="sw-table"><div class="skel skel-card" style="height:240px"></div></div>
@@ -59,6 +62,16 @@ ${pagehead("Soil water", "Irrometers", '<span id="sw-sub">Loading…</span>',
 			this.show = b.dataset.show;
 			el.querySelectorAll("#sw-filter button").forEach((x) => x.classList.toggle("on", x === b));
 			this.render();
+		});
+		el.querySelector("#sw-farm").addEventListener("change", (e) => {
+			this.farm = e.target.value;
+			this.section = "";
+			this.fillSelects();
+			this.render();
+		});
+		this.unsubscribe = ctx.onFilterChange((f) => {
+			this.farm = f.farm || "";
+			this.section = "";
 		});
 		el.querySelector("#sw-section").addEventListener("change", (e) => {
 			this.section = e.target.value;
@@ -74,7 +87,7 @@ ${pagehead("Soil water", "Irrometers", '<span id="sw-sub">Loading…</span>',
 		statusStrip(status, "");
 		try {
 			const [{ data }, s] = await Promise.all([
-				api.get("upande_irrigation.api.soil.blocks", { farm: filters.farm }),
+				api.get("upande_irrigation.api.soil.blocks"),
 				this.sensors ? Promise.resolve(null) : api.get("upande_irrigation.api.soil.sensors"),
 			]);
 			this.data = data;
@@ -83,21 +96,45 @@ ${pagehead("Soil water", "Irrometers", '<span id="sw-sub">Loading…</span>',
 			statusStrip(status, `Could not load soil readings: ${err.message}`);
 			return;
 		}
-		const c = this.data.counts;
-		this.el.querySelector("#sw-sub").textContent =
-			`${c.with_reading} of ${c.blocks} blocks have a reading · ${c.fresh} read in the last ${this.data.stale_days} days · ${c.dry} dry · ${c.with_sensor} with a sensor`;
-		this.el.querySelector("#sw-rule").textContent = `Dry above ${this.data.dry_above_cb} cb at 30 cm`;
-		const sel = this.el.querySelector("#sw-section");
-		const secs = [...new Set(this.data.rows.map((r) => r.section).filter(Boolean))].sort();
-		sel.innerHTML = `<option value="">All sections</option>${secs
-			.map((s) => `<option value="${charts.esc(s)}"${s === this.section ? " selected" : ""}>${charts.esc(sectionLabel(s))}</option>`)
-			.join("")}`;
+		if (this.open.block && !this.focused) {
+			/* Arrived from a link to one block: narrow to its farm and section so
+			 * the row is on screen, not on page 4 of All farms. */
+			this.focused = true;
+			const r = this.data.rows.find((x) => x.block === this.open.block);
+			if (r) {
+				this.farm = r.farm || "";
+				this.section = r.section || "";
+			}
+		}
+		this.fillSelects();
 		this.render();
 		if (this.open.block && this.open.mode === "history") this.loadHistory(this.open.block);
 	},
 
+	fillSelects() {
+		const { charts } = this.ctx;
+		const farmSel = this.el.querySelector("#sw-farm");
+		const total = this.data.farms.reduce((a, f) => a + f.blocks, 0);
+		if (this.farm && !this.data.farms.some((f) => f.farm === this.farm)) this.farm = "";
+		farmSel.innerHTML = `<option value="">All farms (${total} blocks)</option>${this.data.farms
+			.map((f) => `<option value="${charts.esc(f.farm)}"${f.farm === this.farm ? " selected" : ""}>${charts.esc(f.farm)} (${f.blocks} blocks)</option>`)
+			.join("")}`;
+		const inFarm = this.data.rows.filter((r) => !this.farm || r.farm === this.farm);
+		const sel = this.el.querySelector("#sw-section");
+		const secs = [...new Set(inFarm.map((r) => r.section).filter(Boolean))].sort();
+		sel.innerHTML = `<option value="">All sections</option>${secs
+			.map((x) => `<option value="${charts.esc(x)}"${x === this.section ? " selected" : ""}>${charts.esc(sectionLabel(x))}</option>`)
+			.join("")}`;
+		const read = inFarm.filter((r) => r.date);
+		const fresh = read.filter((r) => !r.stale);
+		this.el.querySelector("#sw-sub").textContent =
+			`${this.farm || "All farms"} · ${read.length} of ${inFarm.length} blocks have a reading · ${fresh.length} read in the last ${this.data.stale_days} days · ${fresh.filter((r) => r.status === "Dry").length} dry · ${inFarm.filter((r) => r.sensor).length} with a sensor`;
+		this.el.querySelector("#sw-rule").textContent = `Dry above ${this.data.dry_above_cb} cb at 30 cm`;
+	},
+
 	rows() {
 		return this.data.rows.filter((r) => {
+			if (this.farm && r.farm !== this.farm) return false;
 			if (this.section && r.section !== this.section) return false;
 			if (this.show === "read") return !!r.date;
 			if (this.show === "blank") return !r.date;
@@ -118,7 +155,7 @@ ${pagehead("Soil water", "Irrometers", '<span id="sw-sub">Loading…</span>',
 		const n = (v) => (v == null ? "" : charts.fmtNum(v));
 		const can = this.data.can_enter;
 		host.innerHTML = `<div class="tablewrap"><table class="table">
-	<thead><tr><th>Block</th><th>Section</th><th class="num">30 cm</th><th class="num">60 cm</th><th>Status</th><th>Read on</th><th>Source</th><th>Sensor</th><th></th></tr></thead>
+	<thead><tr><th>Block</th>${this.farm ? "" : "<th>Farm</th>"}<th>Section</th><th class="num">30 cm</th><th class="num">60 cm</th><th>Status</th><th>Read on</th><th>Source</th><th>Sensor</th><th></th></tr></thead>
 	<tbody>${rows.map((r) => this.row(r, n, can)).join("")}</tbody></table></div>`;
 	},
 
@@ -138,9 +175,10 @@ ${pagehead("Soil water", "Irrometers", '<span id="sw-sub">Loading…</span>',
 		let extra = "";
 		if (open === "enter") extra = this.enterForm(r);
 		else if (open === "link") extra = this.linkForm(r);
-		else if (open === "history") extra = `<div id="sw-hist">${this.histHtml || '<div class="list__meta">Loading…</div>'}</div>`;
+		else if (open === "history") extra = `<div id="sw-hist" data-nopage>${this.histHtml || '<div class="list__meta">Loading…</div>'}</div>`;
 		return `<tr>
 	<td><b>${charts.esc(r.label)}</b></td>
+	${this.farm ? "" : `<td>${charts.esc(r.farm || "")}</td>`}
 	<td>${charts.esc(sectionLabel(r.section))}</td>
 	<td class="num">${r.d30 == null ? "" : `<b>${n(r.d30)}</b>`}</td>
 	<td class="num">${n(r.d60)}</td>
@@ -149,7 +187,7 @@ ${pagehead("Soil water", "Irrometers", '<span id="sw-sub">Loading…</span>',
 	<td>${r.source ? charts.esc(r.source) : ""}</td>
 	<td>${sensor}</td>
 	<td style="white-space:nowrap">${actions}</td>
-</tr>${extra ? `<tr><td colspan="9" style="background:var(--ui-bg2, #f6f7f9)">${extra}</td></tr>` : ""}`;
+</tr>${extra ? `<tr class="row-detail"><td colspan="${this.farm ? 9 : 10}" style="background:var(--ui-bg2, #f6f7f9)">${extra}</td></tr>` : ""}`;
 	},
 
 	enterForm(r) {
@@ -265,5 +303,7 @@ ${pagehead("Soil water", "Irrometers", '<span id="sw-sub">Loading…</span>',
 		if (h) h.innerHTML = this.histHtml;
 	},
 
-	unmount() {},
+	unmount() {
+		if (this.unsubscribe) this.unsubscribe();
+	},
 };

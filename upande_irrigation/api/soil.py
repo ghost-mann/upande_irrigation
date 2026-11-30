@@ -81,8 +81,13 @@ def blocks(farm=None):
 	# Blocks with a reading first (newest first), then the blank ones in farm/section order.
 	rows.sort(key=lambda x: (x["date"] is None, x["age_days"] if x["date"] else 0))
 	read = [x for x in rows if x["date"]]
+	farm_counts = {}
+	for f in frappe.get_all("Irrigation Block Profile", filters={"is_active": 1}, pluck="farm"):
+		if f:
+			farm_counts[f] = farm_counts.get(f, 0) + 1
 	return {
 		"rows": rows,
+		"farms": [{"farm": f, "blocks": n} for f, n in sorted(farm_counts.items())],
 		"dry_above_cb": DRY_ABOVE_CB,
 		"stale_days": STALE_DAYS,
 		"can_enter": can_control(),

@@ -1618,6 +1618,20 @@ a {
 	background: rgba(10, 10, 10, 0.02);
 }
 
+.pager {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	margin-top: 8px;
+	font-size: 12px;
+	color: var(--ink-mute);
+}
+
+.pager button[disabled] {
+	opacity: 0.4;
+	cursor: default;
+}
+
 .table tr:last-child td {
 	border-bottom: 0;
 }

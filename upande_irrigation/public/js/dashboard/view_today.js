@@ -7,7 +7,6 @@
 
 import { pagehead, kpi, statusStrip, icon } from "./shell.js";
 
-const SHOW_FIRST = 20;
 const STATE_TONE = { Due: "hi", Soon: "mo", OK: "lo" };
 
 export function newDocUrl(doctype, values) {
@@ -30,7 +29,6 @@ export default {
 		this.ctx = ctx;
 		this.el = el;
 		this.show = "all";
-		this.expanded = false;
 		el.innerHTML = `
 ${pagehead("Today", "Upande Irrigation", '<span id="td-sub">Loading…</span>',
 	`<button class="btn ghost" id="td-refresh" type="button">${icon("refresh")}Refresh</button>`)}
@@ -67,7 +65,6 @@ ${pagehead("Today", "Upande Irrigation", '<span id="td-sub">Loading…</span>',
 			const b = e.target.closest("button[data-show]");
 			if (!b) return;
 			this.show = b.dataset.show;
-			this.expanded = false;
 			el.querySelectorAll("#td-filter button").forEach((x) => x.classList.toggle("on", x === b));
 			this.renderDue();
 		});
@@ -118,7 +115,7 @@ ${pagehead("Today", "Upande Irrigation", '<span id="td-sub">Loading…</span>',
 			host.innerHTML = `<div class="empty">${this.show === "all" ? "No blocks have a water balance yet — check Block Profiles and today's weather." : "No blocks in this group."}</div>`;
 			return;
 		}
-		const rows = this.expanded ? all : all.slice(0, SHOW_FIRST);
+		const rows = all;
 		const n = (v) => (v == null ? "—" : charts.fmtNum(v));
 		const soil = (d) =>
 			d.soil_30 == null
@@ -145,13 +142,7 @@ ${pagehead("Today", "Upande Irrigation", '<span id="td-sub">Loading…</span>',
 </tr>`
 		)
 		.join("")}</tbody></table></div>
-${all.length > SHOW_FIRST ? `<button class="btn ghost small" type="button" id="td-more" style="margin-top:8px">${this.expanded ? "Show first " + SHOW_FIRST : `Show all ${all.length}`}</button>` : ""}`;
-		const more = host.querySelector("#td-more");
-		if (more)
-			more.addEventListener("click", () => {
-				this.expanded = !this.expanded;
-				this.renderDue();
-			});
+`;
 	},
 
 	renderRecording() {

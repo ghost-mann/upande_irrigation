@@ -227,6 +227,7 @@ export class Shell {
 </div>`;
 
 		this.el = { main: this.root.querySelector("#ui-main") };
+		this.pager = new TablePager(this.el.main, () => this.activeId);
 		this.bind();
 		this.syncFilterInputs();
 		this.renderFarmChips();
@@ -491,6 +492,85 @@ export class Shell {
 		document.addEventListener("keydown", (e) => {
 			if (e.key === "Escape" && !drawer.hidden) setOpen(false);
 		});
+	}
+}
+
+/* ══════════════════════════════════════════════ table pagination */
+
+/* Every .table in the active view with more than PAGE_SIZE body rows gets a
+ * pager under it. Views render their tables as they always have; the pager
+ * watches the main column and pages whatever appears, so long tables are
+ * paged in every view without each view knowing. A row marked .row-detail
+ * (an inline form or history under a row) travels with the row above it.
+ * The page is remembered per view + table position, so a poll or a filter
+ * change re-renders the table and keeps you on the page you were reading. */
+const PAGE_SIZE = 15;
+
+class TablePager {
+	constructor(main, viewId) {
+		this.main = main;
+		this.viewId = viewId;
+		this.pages = new Map();
+		this.queued = false;
+		new MutationObserver(() => this.queue()).observe(main, { childList: true, subtree: true });
+	}
+
+	queue() {
+		if (this.queued) return;
+		this.queued = true;
+		requestAnimationFrame(() => {
+			this.queued = false;
+			this.scan();
+		});
+	}
+
+	scan() {
+		const tables = [...this.main.querySelectorAll("table.table")].filter((t) => !t.closest("[data-nopage]"));
+		tables.forEach((t, i) => {
+			if (t.dataset.paged) return;
+			t.dataset.paged = "1";
+			const groups = this.groups(t);
+			if (groups.length <= PAGE_SIZE) return;
+			const key = `${this.viewId()}#${i}`;
+			const pager = document.createElement("div");
+			pager.className = "pager";
+			const anchor = t.closest(".tablewrap") || t;
+			anchor.after(pager);
+			const show = (page) => {
+				const pages = Math.ceil(groups.length / PAGE_SIZE);
+				page = page === "all" ? "all" : Math.max(0, Math.min(page, pages - 1));
+				this.pages.set(key, page);
+				groups.forEach((rows, gi) => {
+					const on = page === "all" || Math.floor(gi / PAGE_SIZE) === page;
+					rows.forEach((r) => (r.style.display = on ? "" : "none"));
+				});
+				const from = page === "all" ? 1 : page * PAGE_SIZE + 1;
+				const to = page === "all" ? groups.length : Math.min(groups.length, (page + 1) * PAGE_SIZE);
+				pager.innerHTML = page === "all"
+					? `<span>All ${groups.length} rows</span><button type="button" class="btn ghost small" data-p="0">Show ${PAGE_SIZE} per page</button>`
+					: `<button type="button" class="btn ghost small" data-p="${page - 1}"${page === 0 ? " disabled" : ""}>‹ Prev</button>
+<span>${from}–${to} of ${groups.length}</span>
+<button type="button" class="btn ghost small" data-p="${page + 1}"${page >= pages - 1 ? " disabled" : ""}>Next ›</button>
+<button type="button" class="btn ghost small" data-p="all">Show all</button>`;
+			};
+			pager.addEventListener("click", (e) => {
+				const b = e.target.closest("button[data-p]");
+				if (!b || b.disabled) return;
+				show(b.dataset.p === "all" ? "all" : parseInt(b.dataset.p, 10));
+			});
+			show(this.pages.has(key) ? this.pages.get(key) : 0);
+		});
+	}
+
+	groups(table) {
+		const out = [];
+		const body = table.tBodies[0];
+		if (!body) return out;
+		[...body.rows].forEach((r) => {
+			if (r.classList.contains("row-detail") && out.length) out[out.length - 1].push(r);
+			else out.push([r]);
+		});
+		return out;
 	}
 }
 
