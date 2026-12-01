@@ -23,6 +23,30 @@ import frappe
 # view instead of the whole page.
 from upande_irrigation.api.overview import _guard
 
+# v16 sites with upande_sensors keep uplinks in `Sensor Reading` (Node-RED writes
+# there); older sites in `Sensor Readings`. The new doctype has no units column,
+# so units come from the sensor type.
+_UNITS_BY_TYPE = """(CASE r.sensor_type
+    WHEN 'Temperature' THEN '°C' WHEN 'Humidity' THEN '%%' WHEN 'Soil Moisture' THEN '%%'
+    WHEN 'Soil Tension' THEN 'cb' WHEN 'EC' THEN 'dS/m' WHEN 'Level' THEN 'mm'
+    WHEN 'Precipitation' THEN 'mm' WHEN 'Rain' THEN 'mm' WHEN 'Power' THEN 'kW'
+    ELSE '' END)"""
+
+
+def table():
+    """The readings table this site actually writes to, backticked."""
+    return "`tabSensor Reading`" if frappe.db.table_exists("Sensor Reading") else "`tabSensor Readings`"
+
+
+def _q(sql):
+    if table() == "`tabSensor Reading`":
+        sql = sql.replace("r.units", _UNITS_BY_TYPE)
+    return sql.replace("`tabSensor Readings`", table())
+
+
+def _db_sql(sql, *args, **kwargs):
+    return frappe.db.sql(_q(sql), *args, **kwargs)
+
 # A device silent longer than this is stale. Same threshold api/overview.py
 # alerts on and the view badges.
 STALE_HOURS = 6
@@ -106,13 +130,13 @@ def _fetch(days, site_name, sensor_type, deveui, start_dt, end_dt):
     # ── Newest reading overall, window-independent ───────────────
     # Lets the view say "nothing in the last 30 days, newest is 17 days old"
     # instead of rendering a blank screen.
-    last_overall = frappe.db.sql(
+    last_overall = _db_sql(
         "SELECT MAX(r.timestamp) FROM `tabSensor Readings` r WHERE r.timestamp >= %(min_valid)s",
         args,
     )[0][0]
 
     # ── Filter list: sites ───────────────────────────────────────
-    sites = frappe.db.sql(
+    sites = _db_sql(
         f"""
         SELECT COALESCE(r.site_name, '') AS site_name,
                COUNT(DISTINCT r.deveui)  AS devices,
@@ -135,7 +159,7 @@ def _fetch(days, site_name, sensor_type, deveui, start_dt, end_dt):
         args["site_name"] = site_name
 
     # ── Filter list: types within the chosen site ────────────────
-    types = frappe.db.sql(
+    types = _db_sql(
         f"""
         SELECT r.sensor_type              AS sensor_type,
                COUNT(DISTINCT r.deveui)   AS devices,
@@ -162,7 +186,7 @@ def _fetch(days, site_name, sensor_type, deveui, start_dt, end_dt):
     # ── Device roster for the dropdown ───────────────────────────
     # Identity is (device, type): one node reports Temperature and Humidity
     # under a single deveui, and collapsing them loses a whole metric.
-    devices = frappe.db.sql(
+    devices = _db_sql(
         f"""
         SELECT
             r.deveui                                     AS deveui,
@@ -212,7 +236,7 @@ def _fetch(days, site_name, sensor_type, deveui, start_dt, end_dt):
         bucket = _bucket_seconds(days)
         args["bucket"] = bucket
 
-        rows = frappe.db.sql(
+        rows = _db_sql(
             f"""
             SELECT FLOOR(UNIX_TIMESTAMP(r.timestamp) / %(bucket)s) AS slot,
                    AVG(r.value) AS avg_value,
@@ -233,7 +257,7 @@ def _fetch(days, site_name, sensor_type, deveui, start_dt, end_dt):
             series["min"].append(round(float(r["min_value"]), 3) if r["min_value"] is not None else None)
             series["max"].append(round(float(r["max_value"]), 3) if r["max_value"] is not None else None)
 
-        agg = frappe.db.sql(
+        agg = _db_sql(
             f"""
             SELECT COUNT(*) AS readings, MIN(r.value) AS min_value, MAX(r.value) AS max_value,
                    AVG(r.value) AS avg_value
@@ -244,9 +268,9 @@ def _fetch(days, site_name, sensor_type, deveui, start_dt, end_dt):
             as_dict=True,
         )[0]
 
-        latest = frappe.db.sql(
+        latest = _db_sql(
             f"""
-            SELECT r.value, r.units, r.timestamp, r.battery, r.rssi, r.snr, r.gateway
+            SELECT r.value, r.units AS units, r.timestamp, r.battery, r.rssi, r.snr, r.gateway
             FROM `tabSensor Readings` r
             WHERE {window}{type_clause} AND r.deveui = %(deveui)s
             ORDER BY r.timestamp DESC
@@ -359,7 +383,7 @@ def _fleet(days, site_name, sensor_type, start_dt, end_dt):
         args["sensor_type"] = sensor_type
 
     # One row per (device, measurement): same identity rule as fetch()'s roster.
-    agg = frappe.db.sql(
+    agg = _db_sql(
         f"""
         SELECT r.deveui, r.sensor_type,
                MAX(r.sensor_name)             AS sensor_name,
@@ -379,7 +403,7 @@ def _fleet(days, site_name, sensor_type, start_dt, end_dt):
     )
 
     # The latest row per (device, measurement): value, battery and link quality.
-    latest = frappe.db.sql(
+    latest = _db_sql(
         f"""
         SELECT r.deveui, r.sensor_type, r.value, r.battery, r.rssi, r.snr, r.timestamp
         FROM `tabSensor Readings` r
@@ -397,7 +421,7 @@ def _fleet(days, site_name, sensor_type, start_dt, end_dt):
 
     bucket = max(60, int(days * 86400 / _SPARK_POINTS))
     args["bucket"] = bucket
-    spark_rows = frappe.db.sql(
+    spark_rows = _db_sql(
         f"""
         SELECT r.deveui, r.sensor_type,
                FLOOR(UNIX_TIMESTAMP(r.timestamp) / %(bucket)s) AS slot,
@@ -440,9 +464,9 @@ def _fleet(days, site_name, sensor_type, start_dt, end_dt):
             "spark": spark_by.get(key, []),
         })
 
-    readings = frappe.db.sql(
+    readings = _db_sql(
         f"""
-        SELECT r.timestamp, r.sensor_name, r.deveui, r.sensor_type, r.value, r.units,
+        SELECT r.timestamp, r.sensor_name, r.deveui, r.sensor_type, r.value, r.units AS units,
                r.battery, r.rssi, r.snr
         FROM `tabSensor Readings` r
         WHERE {where}

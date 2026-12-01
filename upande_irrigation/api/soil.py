@@ -167,13 +167,15 @@ def sensors():
 			if any(w in f"{kind} {label}".lower() for w in ("irrometer", "tension", "soil")):
 				add(s.get("deveui") or s.get("dev_eui") or s.name, label, kind, "Sensor")
 
-	if frappe.db.table_exists("Sensor Readings"):
+	if frappe.db.table_exists("Sensor Reading") or frappe.db.table_exists("Sensor Readings"):
+		from upande_irrigation.api.sensors import table
+
 		for s in frappe.db.sql(
-			"""SELECT deveui, MAX(sensor_name) AS name, MAX(sensor_type) AS kind
-			   FROM `tabSensor Readings` WHERE IFNULL(deveui, '') != '' GROUP BY deveui""",
+			f"""SELECT deveui, MAX(sensor_name) AS name, MAX(sensor_type) AS kind
+			   FROM {table()} WHERE IFNULL(deveui, '') != '' GROUP BY deveui""",
 			as_dict=True,
 		):
-			add(s.deveui, s.name, s.kind, "Sensor Readings")
+			add(s.deveui, s.name, s.kind, "Sensor readings")
 
 	for p in frappe.get_all("Irrigation Block Profile", filters={"irrometer_sensor": ["is", "set"]},
 	                        fields=["irrometer_sensor", "irrometer_sensor_name"]):

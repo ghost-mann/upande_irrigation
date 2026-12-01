@@ -224,11 +224,13 @@ def fetch(farm=None):
 
     # ── Alert: stale sensors ────────────────────────────────────
     def stale_sensors():
+        from upande_irrigation.api.sensors import table  # sensors imports this module
+
         rows = frappe.db.sql(
-            """
+            f"""
             SELECT deveui, sensor_name, MAX(timestamp) AS last_seen,
                    TIMESTAMPDIFF(HOUR, MAX(timestamp), NOW()) AS hours_silent
-            FROM `tabSensor Readings`
+            FROM {table()}
             GROUP BY deveui, sensor_name
             HAVING hours_silent > %(hours)s
             ORDER BY hours_silent DESC
