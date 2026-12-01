@@ -985,7 +985,10 @@ export function graphPaper(host, { labels, bars, groups = [], lines = [], refs =
 			if (v == null) { open = false; return; }
 			d += `${open ? " L" : " M"} ${cx(i).toFixed(1)},${y(v).toFixed(1)}`;
 			open = true;
-			dots += `<circle cx="${cx(i).toFixed(1)}" cy="${y(v).toFixed(1)}" r="3.5" fill="${l.color}" stroke="var(--card)" stroke-width="1.5"/>`;
+			/* noDots: a dense series (hourly) draws only its line; a reading with no
+			 * neighbour on either side still gets a dot, or it would not show at all */
+			const lone = (l.values[i - 1] == null) && (l.values[i + 1] == null);
+			if (!l.noDots || lone) dots += `<circle cx="${cx(i).toFixed(1)}" cy="${y(v).toFixed(1)}" r="3.5" fill="${l.color}" stroke="var(--card)" stroke-width="1.5"/>`;
 		});
 		if (d) marks += `<path d="${d.trim()}" fill="none" stroke="${l.color}" stroke-width="${l.width || 2}" stroke-linejoin="round"${l.dash ? ` stroke-dasharray="${l.dash}"` : ""}/>`;
 		marks += dots;

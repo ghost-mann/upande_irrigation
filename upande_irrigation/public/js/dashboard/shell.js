@@ -75,7 +75,7 @@ const NAV = [
 	["weather", "Daily weather"],
 	["compare", "Compare years"],
 	["__group__", "Soil water"],
-	["soil", "Irrometers by block"],
+	["soil", "Irrometer reading"],
 	["__group__", "Schedule & plan"],
 	["planner", "Irrigation plan"],
 	["now", "Irrigation now"],

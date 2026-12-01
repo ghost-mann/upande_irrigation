@@ -130,6 +130,7 @@ def fetch(farm=None):
 			"last_irrigated": s.get("last_irrigated"),
 			"soil_30": r.d30 if r else None, "soil_date": str(r.date) if r else None,
 			"soil_source": (r.source or "Manual") if r else None,
+			"soil_at": str(r.at) if r and r.get("at") else None,
 			"run_today": _summarise(runs.get(b)),
 			"weather_estimated": s.get("weather_estimated"),
 		})

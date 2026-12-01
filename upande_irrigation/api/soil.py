@@ -17,7 +17,7 @@ from upande_irrigation.api.flow import DRY_ABOVE_CB, can_control
 STALE_DAYS = 3
 
 
-def _latest(blocks):
+def _daily_latest(blocks):
 	"""{block: latest Irrometer Reading row with a real 30 cm value}."""
 	if not blocks:
 		return {}
@@ -37,6 +37,55 @@ def _latest(blocks):
 	out = {}
 	for r in rows:
 		out.setdefault(r.block, r)  # newest edit wins when a day has two rows
+	return out
+
+
+def _logger_table():
+	"""upande_sensors' per-uplink table when the site keeps one, else None."""
+	if frappe.db.table_exists("Sensor Reading"):
+		return "`tabSensor Reading`"
+	return None
+
+
+def _logger_latest(devs):
+	"""{dev_eui: {value, at}} — each logger's newest uplink."""
+	t = _logger_table()
+	if not devs or not t:
+		return {}
+	rows = frappe.db.sql(
+		f"""SELECT r.deveui, r.value, r.timestamp FROM {t} r
+		    JOIN (SELECT deveui, MAX(timestamp) AS ts FROM {t} WHERE deveui IN %(d)s GROUP BY deveui) m
+		      ON m.deveui = r.deveui AND m.ts = r.timestamp""",
+		{"d": tuple(devs)},
+		as_dict=True,
+	)
+	return {r.deveui: {"value": r.value, "at": r.timestamp} for r in rows}
+
+
+def _latest(blocks):
+	"""{block: the newest reading there is} — a linked logger's last uplink when it is
+	at least as new as the block's last daily row, otherwise that daily row.
+
+	Rows carry d30, d60, date, at (datetime or None), status, source, sensor, parent."""
+	if not blocks:
+		return {}
+	daily = _daily_latest(blocks)
+	devs = dict(frappe.get_all("Irrigation Block Profile", filters={"block": ["in", list(blocks)], "irrometer_sensor": ["is", "set"]},
+	                           fields=["block", "irrometer_sensor"], as_list=True))
+	live = _logger_latest(list(set(devs.values())))
+	out = {}
+	for b in blocks:
+		d = daily.get(b)
+		lg = live.get(devs.get(b)) if devs.get(b) else None
+		if lg and lg["value"] is not None and float(lg["value"]) > 0 and (not d or getdate(lg["at"]) >= getdate(d.date)):
+			v = round(float(lg["value"]), 1)
+			out[b] = frappe._dict(
+				block=b, date=getdate(lg["at"]), at=lg["at"], d30=v, d60=(d.d60 if d and getdate(d.date) == getdate(lg["at"]) else None),
+				status="Dry" if v > DRY_ABOVE_CB else "Wet", source="Sensor (live)", sensor=devs[b], parent=None,
+			)
+		elif d:
+			d.at = None
+			out[b] = d
 	return out
 
 
@@ -70,6 +119,7 @@ def blocks(farm=None):
 			"sensor_name": p.irrometer_sensor_name or None,
 			"sensor_depth_cm": cint(p.irrometer_depth_cm or 30),
 			"date": str(r.date) if r else None,
+			"at": str(r.at) if r and r.at else None,
 			"age_days": age,
 			"stale": age is not None and age > STALE_DAYS,
 			"d30": r.d30 if r else None,
@@ -101,15 +151,38 @@ def blocks(farm=None):
 	}
 
 
+# Up to this many days the graph is hourly; beyond it, daily.
+HOURLY_MAX_DAYS = 14
+
+
 @frappe.whitelist()
-def history(block, days=60, from_date=None, to_date=None):
-	"""A block's readings over a period: the daily 30/60 cm rows (manual or logger),
-	and, when the block has a linked logger whose uplinks the site keeps in
-	upande_sensors' Sensor Reading, that logger averaged per hour."""
+def history(block, from_date=None, to_date=None, days=7):
+	"""One block's irrometer readings on a time axis, for the x/y graph.
+
+	keys/labels are evenly spaced buckets (hours up to HOURLY_MAX_DAYS, else days)
+	covering the whole range, so the x axis is real time and a silent spell shows
+	as a gap. logger = the linked logger's mean per bucket with its min–max;
+	d30/d60 = the daily Irrometer Reading rows placed on their day (noon when
+	hourly). latest = the newest reading there is, whatever the range."""
 	end = getdate(to_date) if to_date else getdate(today())
-	start = getdate(from_date) if from_date else frappe.utils.add_days(end, -max(7, min(cint(days) or 60, 730)))
+	start = getdate(from_date) if from_date else frappe.utils.add_days(end, -max(1, min(cint(days) or 7, 3650)) + 1)
 	if start > end:
 		start, end = end, start
+	span = date_diff(end, start) + 1
+	gran = "hour" if span <= HOURLY_MAX_DAYS else "day"
+	now = frappe.utils.now_datetime()
+
+	day_list = [frappe.utils.add_days(start, i) for i in range(span)]
+	if gran == "hour":
+		keys = [f"{d} {h:02d}:00" for d in day_list for h in range(24)
+		        if frappe.utils.get_datetime(f"{d} {h:02d}:00:00") <= now]
+		# the date at midnight, the hour elsewhere — full "1 Dec 06:00" labels collide
+		labels = [f"{getdate(k[:10]).day} {getdate(k[:10]).strftime('%b')}" if k.endswith(" 00:00") else k[11:] for k in keys]
+	else:
+		keys = [str(d) for d in day_list]
+		labels = [f"{d.day} {d.strftime('%b')}" for d in day_list]
+	pos = {k: i for i, k in enumerate(keys)}
+
 	rows = frappe.get_all(
 		"Irrometer Reading",
 		filters={"irrigation_block": block, "date": ["between", [start, end]]},
@@ -118,26 +191,63 @@ def history(block, days=60, from_date=None, to_date=None):
 		order_by="date desc, modified desc",
 		limit_page_length=0,
 	)
+	d30 = [None] * len(keys)
+	d60 = [None] * len(keys)
+	for r in reversed(rows):  # oldest first, so the newest row of a day wins
+		k = f"{r.date} 12:00" if gran == "hour" else str(r.date)
+		if k in pos:
+			if r.d30:
+				d30[pos[k]] = r.d30
+			if r.d60:
+				d60[pos[k]] = r.d60
+
 	dev = frappe.db.get_value("Irrigation Block Profile", {"block": block}, "irrometer_sensor")
-	hourly = []
-	if dev and frappe.db.table_exists("Sensor Reading"):
-		hourly = frappe.db.sql(
-			"""SELECT DATE_FORMAT(`timestamp`, '%%Y-%%m-%%d %%H:00') AS t, ROUND(AVG(value), 1) AS v,
-			          ROUND(MIN(value), 1) AS lo, ROUND(MAX(value), 1) AS hi
-			   FROM `tabSensor Reading`
+	logger = {"avg": [None] * len(keys), "lo": [None] * len(keys), "hi": [None] * len(keys), "count": 0}
+	t = _logger_table()
+	if dev and t:
+		fmt = "%%Y-%%m-%%d %%H:00" if gran == "hour" else "%%Y-%%m-%%d"
+		for b in frappe.db.sql(
+			f"""SELECT DATE_FORMAT(`timestamp`, '{fmt}') AS k, ROUND(AVG(value), 1) AS v,
+			          ROUND(MIN(value), 1) AS lo, ROUND(MAX(value), 1) AS hi, COUNT(*) AS n
+			   FROM {t}
 			   WHERE deveui = %(dev)s AND `timestamp` BETWEEN %(a)s AND %(b)s
-			   GROUP BY 1 ORDER BY 1""",
+			   GROUP BY 1""",
 			{"dev": dev, "a": f"{start} 00:00:00", "b": f"{end} 23:59:59"},
 			as_dict=True,
-		)
+		):
+			if b.k in pos:
+				i = pos[b.k]
+				logger["avg"][i], logger["lo"][i], logger["hi"][i] = b.v, b.lo, b.hi
+				logger["count"] += b.n
+
+	lt = _latest([block]).get(block)
+	latest = None
+	if lt:
+		latest = {"value": lt.d30, "d60": lt.d60 or None, "date": str(lt.date), "at": str(lt.at) if lt.at else None,
+		          "source": lt.source or "Manual", "status": lt.status}
+		# change over the last 24 h, from the logger when there is one
+		if t and dev and lt.at:
+			prev = frappe.db.sql(
+				f"""SELECT value FROM {t} WHERE deveui = %(dev)s AND `timestamp` <= %(ts)s
+				    ORDER BY `timestamp` DESC LIMIT 1""",
+				{"dev": dev, "ts": frappe.utils.add_to_date(lt.at, hours=-24)},
+			)
+			latest["change_24h"] = round(lt.d30 - float(prev[0][0]), 1) if prev else None
+
 	st = BA.state(blocks=[block]).get(block) or {}
 	return {
 		"block": block,
 		"from": str(start),
 		"to": str(end),
+		"granularity": gran,
+		"keys": keys,
+		"labels": labels,
+		"logger": logger,
+		"d30": d30,
+		"d60": d60,
 		"rows": rows,
 		"sensor": dev,
-		"hourly": hourly,
+		"latest": latest,
 		"dry_above_cb": DRY_ABOVE_CB,
 		# Shown beside the readings, labelled as the model's estimate, so the two can be compared.
 		"model": {k: st.get(k) for k in ("depletion_mm", "raw_mm", "taw_mm", "depletion_pct", "trigger_day")} if st else None,

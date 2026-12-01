@@ -1926,3 +1926,100 @@ td i.swatch { display: inline-block; width: 10px; height: 10px; border-radius: 3
 .tablewrap.scroll.flowwrap {
 	max-height: 460px;
 }
+
+/* Irrometer reading — filter bar, latest-reading panel, inline forms */
+.ir-filters {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 10px 14px;
+	align-items: end;
+	margin-bottom: 14px;
+}
+
+.ir-filters label {
+	display: flex;
+	flex-direction: column;
+	gap: 4px;
+	font-size: 11px;
+	color: var(--ink-mute);
+	text-transform: uppercase;
+	letter-spacing: 0.6px;
+}
+
+.ir-filters .select,
+.ir-filters .input {
+	min-width: 150px;
+}
+
+.ir-latest {
+	display: flex;
+	flex-wrap: wrap;
+	justify-content: space-between;
+	gap: 16px;
+	padding: 12px 14px;
+	margin-bottom: 12px;
+	border: 1px solid var(--hairline);
+	border-radius: 12px;
+}
+
+.ir-latest:empty {
+	display: none;
+}
+
+.ir-latest__label {
+	font-size: 11px;
+	text-transform: uppercase;
+	letter-spacing: 0.6px;
+	color: var(--ink-mute);
+}
+
+.ir-latest__value {
+	font-size: 34px;
+	font-weight: 700;
+	line-height: 1.15;
+}
+
+.ir-latest__value small {
+	font-size: 15px;
+	font-weight: 500;
+}
+
+.ir-latest__meta {
+	font-size: 12px;
+	color: var(--ink-mute);
+}
+
+.ir-latest__side {
+	display: flex;
+	gap: 22px;
+}
+
+.ir-latest__side div {
+	display: flex;
+	flex-direction: column;
+	gap: 2px;
+}
+
+.ir-latest__side small {
+	font-size: 11px;
+	color: var(--ink-mute);
+}
+
+.ir-latest__side b {
+	font-size: 18px;
+}
+
+.ir-latest__none {
+	display: flex;
+	gap: 10px;
+	align-items: center;
+	flex-wrap: wrap;
+}
+
+.ir-form {
+	display: flex;
+	gap: 8px;
+	flex-wrap: wrap;
+	align-items: end;
+	width: 100%;
+}

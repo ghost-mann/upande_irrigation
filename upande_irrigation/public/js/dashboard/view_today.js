@@ -120,7 +120,7 @@ ${pagehead("Today", "Upande Irrigation", '<span id="td-sub">Loading…</span>',
 		const soil = (d) =>
 			d.soil_30 == null
 				? '<span class="list__meta">blank</span>'
-				: `${n(d.soil_30)} cb <span class="list__meta">${charts.esc(charts.fmtDate(d.soil_date))} · ${charts.esc(d.soil_source)}</span>`;
+				: `${n(d.soil_30)} cb <span class="list__meta">${charts.esc(d.soil_at ? charts.fmtDayClock(d.soil_at) : charts.fmtDate(d.soil_date))} · ${charts.esc(d.soil_source)}</span>`;
 		const dueIn = (d) =>
 			d.state === "Due" ? "now" : d.days_to_due == null ? "> 7 days" : d.days_to_due === 0 ? "today" : `${d.days_to_due} d`;
 		host.innerHTML = `<div class="tablewrap"><table class="table">
