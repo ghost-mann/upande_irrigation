@@ -249,6 +249,8 @@ def aggregate(values, keys, granularity, measure, day_offset_years=0):
 # bucket's target adds up its days' figures, so weeks across a month boundary
 # take each month's own figure. 0 is "no target": Frappe stores a blank Float as
 # 0, and a target of nothing would make every bar pass.
+# With no farm chosen, a day's target is the mean of the farms that reported
+# that day, the same gauges the bar averages (all_farms_target).
 MONTHS = ("jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec")
 
 
@@ -270,6 +272,47 @@ def expected_targets(farm):
 	return out
 
 
+def expected_by_farm():
+	"""{farm: {month number: mm/day}} for every farm that sets a figure. None
+	when colouring is switched off."""
+	try:
+		doc = frappe.get_cached_doc("Irrigation Settings")
+	except Exception:
+		return None
+	if not frappe.utils.cint(doc.get("rain_expected_enabled")):
+		return None
+	out = {}
+	for r in doc.get("rain_expected") or []:
+		ms = {i: flt(r.get(m)) for i, m in enumerate(MONTHS, 1) if flt(r.get(m)) > 0}
+		if r.farm and ms:
+			out[r.farm] = ms
+	return out
+
+
+def all_farms_target(by_farm, reporting):
+	"""Day -> mm for the all-farms view. The bar there is the mean of the gauges
+	that reported, so the target is the mean of those same farms' figures: a
+	drier farm that sent nothing must not pull a wet farm's target down. A day
+	where none of the reporting farms sets a figure (or nothing reported) falls
+	back to the mean of every farm that sets one for that month."""
+	def target(d):
+		def mean(farms):
+			xs = [by_farm[f][d.month] for f in farms if d.month in by_farm.get(f, {})]
+			return sum(xs) / len(xs) if xs else None
+		t = mean(reporting.get(d) or ())
+		return t if t is not None else mean(by_farm)
+	return target
+
+
+def farms_reporting(start, end):
+	"""{date: {farm, ...}} of the farms with a rainfall reading that day."""
+	out = {}
+	for r in _weather_rows("", start, end, []):
+		if r.farm:
+			out.setdefault(getdate(r.date), set()).add(r.farm)
+	return out
+
+
 def bucket_end(k, granularity):
 	if granularity == "week":
 		return k + datetime.timedelta(days=6)
@@ -282,6 +325,7 @@ def bucket_end(k, granularity):
 
 def expected_buckets(targets, actual, keys, granularity, start, end, today):
 	"""One item per bucket: None, or {mm, days, of_days, open, status}.
+	`targets` is {month: mm/day}, or a function date -> mm/day (or None).
 
 	The target covers the bucket's days inside [start, end] that are not after
 	today; `of_days` is how many of its days fall in the range at all. A bucket
@@ -298,7 +342,7 @@ def expected_buckets(targets, actual, keys, granularity, start, end, today):
 			continue
 		mm, d = 0.0, lo
 		while d <= hi:
-			t = targets.get(d.month)
+			t = targets(d) if callable(targets) else targets.get(d.month)
 			if t is None:
 				mm = None
 				break
@@ -469,6 +513,9 @@ def series(measure="rainfall", farm="", from_date="", to_date="", granularity="m
 	expected = None
 	if measure == "rainfall":
 		targets = expected_targets(farm)
+		if targets is not None and not farm:
+			by_farm = expected_by_farm() or {}
+			targets = all_farms_target(by_farm, farms_reporting(start, min(end, getdate(nowdate()))))
 		if targets is not None:
 			expected = expected_buckets(targets, out_series[0]["values"], keys, granularity,
 			                            start, end, getdate(nowdate()))

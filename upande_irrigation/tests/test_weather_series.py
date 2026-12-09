@@ -160,6 +160,25 @@ class TestExpectedRainfall(IntegrationTestCase):
 		self.assertEqual(out[0]["mm"], 31.0)
 		self.assertIsNone(out[0]["status"])
 
+	def test_all_farms_target_averages_only_the_farms_that_reported(self):
+		by_farm = {"Wet": {3: 5.5}, "Dry": {3: 2.0}, "Drier": {3: 2.0}}
+		t = ws.all_farms_target(by_farm, {D(2026, 3, 1): {"Wet"}, D(2026, 3, 2): {"Wet", "Dry"}})
+		self.assertEqual(t(D(2026, 3, 1)), 5.5)
+		self.assertEqual(t(D(2026, 3, 2)), 3.75)
+		self.assertAlmostEqual(t(D(2026, 3, 3)), 9.5 / 3)  # nothing reported: every farm's mean
+
+	def test_all_farms_target_ignores_a_reporting_farm_without_a_figure(self):
+		t = ws.all_farms_target({"Wet": {3: 5.5}, "Dry": {3: 2.0}}, {D(2026, 3, 1): {"Wet", "Unset"},
+		                                                              D(2026, 3, 2): {"Unset"}})
+		self.assertEqual(t(D(2026, 3, 1)), 5.5)
+		self.assertEqual(t(D(2026, 3, 2)), 3.75)  # falls back
+
+	def test_a_month_of_one_farm_reporting_takes_that_farms_figure(self):
+		days = {D(2026, 3, d): {"Wet"} for d in range(1, 32)}
+		t = ws.all_farms_target({"Wet": {3: 5.5}, "Dry": {3: 2.0}, "Drier": {3: 2.0}}, days)
+		out = self.buckets(t, [150.0], D(2026, 3, 1), D(2026, 3, 31), "month")
+		self.assertEqual(out[0]["mm"], 170.5)
+
 	def test_days_after_today_have_no_target(self):
 		out = self.buckets({10: 1.0, 11: 1.0}, [1.0, None], D(2026, 10, 1), D(2026, 11, 30), "month")
 		self.assertIsNone(out[1])
