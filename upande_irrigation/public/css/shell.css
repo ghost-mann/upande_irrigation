@@ -1963,3 +1963,24 @@ a {
 		display: none;
 	}
 }
+
+/* ══════════════════════════════════════════════ job tabs (views of one sidebar entry) */
+
+.vtabs {
+	text-decoration: none;
+	display: flex;
+	width: fit-content;
+	margin-bottom: 20px;
+}
+
+.vtabs[hidden] {
+	display: none;
+}
+
+.tab .n:empty {
+	display: none;
+}
+
+a.tab {
+	text-decoration: none;
+}

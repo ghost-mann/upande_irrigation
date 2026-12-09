@@ -67,29 +67,20 @@ export function icon(name, extra = "") {
 	return `<svg viewBox="0 0 24 24" ${extra}>${ICONS[name] || ""}</svg>`;
 }
 
-/* Sidebar order, grouped by the job a manager comes to do. A "__group__" entry
- * is a plain heading; the views under it are its entries. */
+/* Sidebar: one entry per job a manager comes to do. A job with more than one
+ * view shows them as tabs across the top of the main column, so the sidebar
+ * stays short. Each view keeps its own #hash, so deep links (#map?valve=…)
+ * still land on the right tab; #<job id> opens the job's first view. */
 const NAV = [
-	["today", "Today"],
-	["__group__", "Weather"],
-	["weather", "Daily weather"],
-	["compare", "Compare years"],
-	["__group__", "Soil water"],
-	["soil", "Irrometer reading"],
-	["__group__", "Schedule & plan"],
-	["planner", "Irrigation plan"],
-	["now", "Irrigation now"],
-	["overview", "Week at a glance"],
-	["__group__", "Water in vs used"],
-	["water", "Intake vs usage"],
-	["resources", "Water & energy charts"],
-	["__group__", "Field"],
-	["map", "Field map"],
-	["flow", "Water flow"],
-	["control", "Valve control"],
-	["iot", "IoT sensors"],
-	["__group__", "Setup"],
-	["setup", "Records & settings"],
+	{ id: "today", label: "Today", icon: "today", views: [["today", "Today"]] },
+	{ id: "weather", label: "Weather", icon: "weather", views: [["weather", "Daily weather"], ["compare", "Compare years"]] },
+	{ id: "soil", label: "Soil water", icon: "soil", views: [["soil", "Irrometer reading"]] },
+	{ id: "plan", label: "Schedule & plan", icon: "planner",
+		views: [["planner", "Irrigation plan"], ["now", "Irrigation now"], ["overview", "Week at a glance"]] },
+	{ id: "water", label: "Water in vs used", icon: "water", views: [["water", "Intake vs usage"], ["resources", "Water & energy charts"]] },
+	{ id: "field", label: "Field", icon: "map",
+		views: [["map", "Field map"], ["flow", "Water flow"], ["control", "Valve control"], ["iot", "IoT sensors"]] },
+	{ id: "setup", label: "Setup", icon: "setup", views: [["setup", "Records & settings"]] },
 ];
 
 const PERIODS = [
@@ -135,6 +126,17 @@ export class Shell {
 		 * picker is shared, so it must not depend on view order. */
 		this.farms = (this.boot.farms || []).slice();
 		this.filterListeners = new Set();
+		this.counts = {};
+		this.lastTab = {};
+	}
+
+	/* The jobs that have at least one mounted view, each with only those views. */
+	jobs() {
+		return NAV.map((g) => ({ ...g, views: g.views.filter(([v]) => this.views.has(v)) })).filter((g) => g.views.length);
+	}
+
+	jobOf(viewId) {
+		return this.jobs().find((g) => g.views.some(([v]) => v === viewId));
 	}
 
 	ctx() {
@@ -156,12 +158,9 @@ export class Shell {
 	}
 
 	render() {
-		const nav = NAV.map(([id, label]) => {
-			if (id === "__sep__") return '<div class="side__sep"></div>';
-			if (id === "__group__") return `<div class="side__group">${charts.esc(label)}</div>`;
-			if (!this.views.has(id)) return "";
-			return `<a class="side__link${this.activeId === id ? " on" : ""}" data-view="${id}" href="#${id}" title="${label}">${icon(id)}<span>${label}</span><span class="n" data-count="${id}"></span></a>`;
-		}).join("");
+		const nav = this.jobs().map((g) =>
+			`<a class="side__link" data-job="${g.id}" href="#${g.views[0][0]}" title="${charts.esc(g.label)}">${icon(g.icon)}<span>${charts.esc(g.label)}</span></a>`
+		).join("");
 
 		const b = this.boot;
 
@@ -223,10 +222,14 @@ export class Shell {
 			<a class="side__gear" href="/app/irrigation-settings" title="Irrigation Settings">${icon("gear")}</a>
 		</div>
 	</aside>
-	<div class="main" id="ui-main"></div>
+	<div class="main" id="ui-main"><nav class="tabs vtabs" id="ui-tabs" hidden></nav><div id="ui-view"></div></div>
 </div>`;
 
-		this.el = { main: this.root.querySelector("#ui-main") };
+		this.el = {
+			main: this.root.querySelector("#ui-main"),
+			tabs: this.root.querySelector("#ui-tabs"),
+			view: this.root.querySelector("#ui-view"),
+		};
 		this.pager = new TablePager(this.el.main, () => this.activeId);
 		this.bind();
 		this.syncFilterInputs();
@@ -234,11 +237,18 @@ export class Shell {
 	}
 
 	bind() {
-		this.root.querySelectorAll(".side__link[data-view]").forEach((a) => {
+		this.root.querySelectorAll(".side__link[data-job]").forEach((a) => {
 			a.addEventListener("click", (e) => {
 				e.preventDefault();
-				this.go(a.getAttribute("data-view"));
+				const g = this.jobs().find((x) => x.id === a.getAttribute("data-job"));
+				if (g) this.go(this.lastTab[g.id] || g.views[0][0]);
 			});
+		});
+		this.el.tabs.addEventListener("click", (e) => {
+			const t = e.target.closest(".tab[data-view]");
+			if (!t) return;
+			e.preventDefault();
+			this.go(t.getAttribute("data-view"));
 		});
 
 		const days = this.root.querySelector("#f-days");
@@ -382,9 +392,26 @@ export class Shell {
 			.join("");
 	}
 
+	/* A view's count (overrides on, cycles running…) shows on its tab. The
+	 * counts mean different things, so the sidebar entry does not add them up. */
 	setCount(viewId, text) {
-		const el = this.root.querySelector(`.side__link .n[data-count="${viewId}"]`);
-		if (el) el.textContent = text == null ? "" : String(text);
+		this.counts[viewId] = text == null ? "" : String(text);
+		const tab = this.el.tabs.querySelector(`.n[data-count="${viewId}"]`);
+		if (tab) tab.textContent = this.counts[viewId];
+	}
+
+	renderTabs(job) {
+		const tabs = this.el.tabs;
+		if (!job || job.views.length < 2) {
+			tabs.hidden = true;
+			tabs.innerHTML = "";
+			return;
+		}
+		tabs.hidden = false;
+		tabs.setAttribute("aria-label", job.label);
+		tabs.innerHTML = job.views.map(([v, label]) =>
+			`<a class="tab${v === this.activeId ? " on" : ""}" data-view="${v}" href="#${v}">${charts.esc(label)}<span class="n" data-count="${v}">${charts.esc(this.counts[v] || "")}</span></a>`
+		).join("");
 	}
 
 	emitFilters() {
@@ -400,7 +427,9 @@ export class Shell {
 
 	hashView() {
 		const id = (location.hash || "").replace(/^#/, "").split("?")[0];
-		return this.views.has(id) ? id : DEFAULT_VIEW;
+		if (this.views.has(id)) return id;
+		const job = this.jobs().find((g) => g.id === id);  /* #field, #plan */
+		return job ? this.lastTab[job.id] || job.views[0][0] : DEFAULT_VIEW;
 	}
 
 	safeRefresh() {
@@ -431,9 +460,12 @@ export class Shell {
 		this.activeId = next;
 		this.active = this.views.get(next);
 
-		this.root.querySelectorAll(".side__link[data-view]").forEach((a) => {
-			a.classList.toggle("on", a.getAttribute("data-view") === next);
+		const job = this.jobOf(next);
+		if (job) this.lastTab[job.id] = next;
+		this.root.querySelectorAll(".side__link[data-job]").forEach((a) => {
+			a.classList.toggle("on", !!job && a.getAttribute("data-job") === job.id);
 		});
+		this.renderTabs(job);
 		document.querySelectorAll(".topbar__nav a[href^='#']").forEach((a) => {
 			a.classList.toggle("on", a.getAttribute("href") === `#${next}`);
 		});
@@ -442,12 +474,12 @@ export class Shell {
 			history.replaceState(null, "", `#${next}`);
 		}
 
-		this.el.main.innerHTML = '<div class="loading">Loading…</div>';
+		this.el.view.innerHTML = '<div class="loading">Loading…</div>';
 		try {
-			this.active.mount(this.el.main, this.ctx());
+			this.active.mount(this.el.view, this.ctx());
 		} catch (e) {
 			console.error(`[irrigation] ${next} mount failed`, e);
-			this.el.main.innerHTML = `<div class="card"><div class="alert hot">${icon("alert")}<span>This view failed to load: ${charts.esc(e.message || e)}</span></div></div>`;
+			this.el.view.innerHTML = `<div class="card"><div class="alert hot">${icon("alert")}<span>This view failed to load: ${charts.esc(e.message || e)}</span></div></div>`;
 			return;
 		}
 		this.safeRefresh();
