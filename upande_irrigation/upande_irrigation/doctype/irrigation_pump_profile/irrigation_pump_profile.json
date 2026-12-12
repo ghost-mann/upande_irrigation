@@ -22,6 +22,7 @@
   "section_break_specs",
   "pump_flow_rate_m3_per_hr",
   "pump_kwh_per_hr",
+  "max_open_shifts",
   "section_break_targets",
   "water_target_m3_per_week",
   "kwh_target_per_week",
@@ -142,6 +143,13 @@
    "label": "Pump Electricity (kWh/hr)",
    "precision": "2",
    "description": "Electricity draw per hour of operation"
+  },
+  {
+   "fieldname": "max_open_shifts",
+   "fieldtype": "Int",
+   "label": "Shifts open at once",
+   "default": "2",
+   "description": "How many shifts this pump can water at the same time (lanes in the weekly plan)"
   },
   {
    "fieldname": "section_break_targets",

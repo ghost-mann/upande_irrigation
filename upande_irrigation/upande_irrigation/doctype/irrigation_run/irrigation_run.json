@@ -7,6 +7,7 @@
  "field_order": [
   "shift",
   "section",
+  "week_plan",
   "pump",
   "kind",
   "cycle_no",
@@ -37,9 +38,10 @@
   },
   {
    "fieldname": "section",
-   "fieldtype": "Data",
+   "fieldtype": "Link",
    "label": "Section",
-   "read_only": 1
+   "read_only": 1,
+   "options": "Warehouse"
   },
   {
    "fieldname": "pump",
@@ -155,6 +157,13 @@
    "fieldname": "notes",
    "fieldtype": "Small Text",
    "label": "Operator notes"
+  },
+  {
+   "fieldname": "week_plan",
+   "fieldtype": "Link",
+   "label": "Week Plan",
+   "options": "Irrigation Week Plan",
+   "read_only": 1
   }
  ],
  "links": [],

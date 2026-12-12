@@ -54,3 +54,47 @@ def shift_overrides(shift):
 def blocks_of(shift):
 	"""Block warehouse names this shift waters."""
 	return [r.block for r in _rows() if r.shift == shift and r.block]
+
+
+def _prefix_of(shift):
+	return (shift or "").rsplit(SEPARATOR, 1)[0]
+
+
+def section_for_prefix(prefix):
+	"""The section Warehouse for a shift prefix: '70HA' -> '70HA_SECTION - KL'.
+
+	Tries the KL warehouse first, then the same name under any company abbreviation.
+	"""
+	if not prefix:
+		return None
+	exact = f"{prefix}_SECTION - KL"
+	if frappe.db.exists("Warehouse", exact):
+		return exact
+	return frappe.db.get_value(
+		"Warehouse",
+		{"name": ["like", f"{frappe.db.escape(prefix, percent=False)[1:-1].replace('_', chr(92) + '_')}\\_SECTION - %"]},
+		"name",
+		order_by="name",
+	)
+
+
+def section_of(shift):
+	"""The shift's section: its rows' `section`, else derived from the name prefix."""
+	for r in _rows():
+		if r.shift == shift and r.get("section"):
+			return r.section
+	return section_for_prefix(_prefix_of(shift))
+
+
+def shifts_of_section(section, active_only=True):
+	"""Shift names of a section, in shift-number order.
+
+	A shift belongs to a section by its rows' `section` or, when blank, by name prefix.
+	"""
+	names = set()
+	for r in _rows():
+		if not r.shift or (active_only and not r.is_active):
+			continue
+		if (r.get("section") or section_for_prefix(_prefix_of(r.shift))) == section:
+			names.add(r.shift)
+	return sorted(names, key=lambda s: (_shift_number(s), s))

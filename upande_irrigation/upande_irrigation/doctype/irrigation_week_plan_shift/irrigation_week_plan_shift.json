@@ -1,0 +1,90 @@
+{
+ "actions": [],
+ "creation": "2026-12-12 00:00:00.000000",
+ "custom": 0,
+ "doctype": "DocType",
+ "editable_grid": 1,
+ "engine": "InnoDB",
+ "field_order": [
+  "shift",
+  "mm_hr",
+  "coverage_pct",
+  "computed_hours",
+  "hours",
+  "cycles",
+  "hours_per_cycle",
+  "edited",
+  "balance_flag",
+  "notes"
+ ],
+ "fields": [
+  {
+   "fieldname": "shift",
+   "fieldtype": "Data",
+   "label": "Shift",
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "mm_hr",
+   "fieldtype": "Float",
+   "label": "mm/hr",
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "coverage_pct",
+   "fieldtype": "Float",
+   "label": "Coverage %"
+  },
+  {
+   "fieldname": "computed_hours",
+   "fieldtype": "Float",
+   "label": "Computed hours",
+   "read_only": 1,
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "hours",
+   "fieldtype": "Float",
+   "label": "Hours",
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "cycles",
+   "fieldtype": "Int",
+   "label": "Cycles"
+  },
+  {
+   "fieldname": "hours_per_cycle",
+   "fieldtype": "Float",
+   "label": "Hours per cycle"
+  },
+  {
+   "fieldname": "edited",
+   "fieldtype": "Check",
+   "label": "Edited",
+   "read_only": 1
+  },
+  {
+   "fieldname": "balance_flag",
+   "fieldtype": "Small Text",
+   "label": "Balance flag"
+  },
+  {
+   "fieldname": "notes",
+   "fieldtype": "Small Text",
+   "label": "Notes"
+  }
+ ],
+ "index_web_pages_for_search": 0,
+ "istable": 1,
+ "links": [],
+ "modified": "2026-12-12 00:00:00.000000",
+ "modified_by": "Administrator",
+ "module": "Upande Irrigation",
+ "name": "Irrigation Week Plan Shift",
+ "owner": "Administrator",
+ "permissions": [],
+ "sort_field": "modified",
+ "sort_order": "DESC",
+ "states": []
+}

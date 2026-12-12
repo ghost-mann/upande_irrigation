@@ -27,14 +27,14 @@
    "fieldname": "sec_balance",
    "fieldtype": "Section Break",
    "label": "Water balance (daily)",
-   "description": "The daily soil water balance behind the run sheet. These are starting values \u2014 calibrate them against irrometer readings."
+   "description": "The daily soil water balance behind the run sheet. These are starting values — calibrate them against irrometer readings."
   },
   {
    "fieldname": "kpan",
    "fieldtype": "Float",
    "label": "Pan coefficient Kp",
    "default": "0.75",
-   "description": "Class A pan \u2192 reference evaporation. Typical 0.7\u20130.85."
+   "description": "Class A pan → reference evaporation. Typical 0.7–0.85."
   },
   {
    "fieldname": "rain_loss_mm",
@@ -46,7 +46,7 @@
   {
    "fieldname": "rain_efficiency",
    "fieldtype": "Float",
-   "label": "Rain efficiency (0\u20131)",
+   "label": "Rain efficiency (0–1)",
    "default": "0.9"
   },
   {
@@ -63,14 +63,14 @@
   {
    "fieldname": "depletion_fraction",
    "fieldtype": "Float",
-   "label": "Irrigate at depletion p (0\u20131)",
+   "label": "Irrigate at depletion p (0–1)",
    "default": "0.5",
    "description": "Fraction of the root zone's water (TAW) used before a block is due. 0.5 is typical for avocado."
   },
   {
    "fieldname": "irrometer_weight",
    "fieldtype": "Float",
-   "label": "Irrometer correction weight (0\u20131)",
+   "label": "Irrometer correction weight (0–1)",
    "default": "0.5",
    "description": "How far a reading pulls the modelled depletion toward what the tensiometer implies."
   },
@@ -121,6 +121,19 @@
    "default": "1"
   },
   {
+   "fieldname": "default_open_shifts",
+   "fieldtype": "Int",
+   "label": "Shifts open at once (default)",
+   "default": "2",
+   "description": "Used for a pump profile that does not set its own"
+  },
+  {
+   "fieldname": "et_crop_coefficient",
+   "fieldtype": "Float",
+   "label": "Crop coefficient (Kc)",
+   "default": "0.65"
+  },
+  {
    "fieldname": "sec_block_defaults",
    "fieldtype": "Section Break",
    "label": "Block defaults",
@@ -158,7 +171,7 @@
   {
    "fieldname": "default_application_efficiency",
    "fieldtype": "Float",
-   "label": "Application efficiency (0\u20131)",
+   "label": "Application efficiency (0–1)",
    "default": "0.9"
   },
   {
@@ -187,7 +200,7 @@
   {
    "fieldname": "tension_points",
    "fieldtype": "Table",
-   "label": "Irrometer \u2192 depletion",
+   "label": "Irrometer → depletion",
    "options": "Irrigation Tension Point"
   },
   {
@@ -2510,7 +2523,7 @@
    "in_standard_filter": 0,
    "is_system_generated": 1,
    "is_virtual": 0,
-   "label": "Default Pump Flow Rate (m\u00b3/hr)",
+   "label": "Default Pump Flow Rate (m³/hr)",
    "length": 0,
    "link_filters": null,
    "mandatory_depends_on": null,
@@ -2601,7 +2614,7 @@
    "columns": 0,
    "default": "3500.0",
    "depends_on": null,
-   "description": "Weekly volume a pump may deliver. Divided by the flow rate this gives the weekly hour budget \u2014 3500 \u00f7 25 = 140 hr/wk, i.e. 20 h/day.",
+   "description": "Weekly volume a pump may deliver. Divided by the flow rate this gives the weekly hour budget — 3500 ÷ 25 = 140 hr/wk, i.e. 20 h/day.",
    "fetch_from": null,
    "fetch_if_empty": 0,
    "fieldname": "default_water_target_m3_per_week",
@@ -2618,7 +2631,7 @@
    "in_standard_filter": 0,
    "is_system_generated": 1,
    "is_virtual": 0,
-   "label": "Default Water Target (m\u00b3/week)",
+   "label": "Default Water Target (m³/week)",
    "length": 0,
    "link_filters": null,
    "mandatory_depends_on": null,
@@ -2762,14 +2775,14 @@
   {
    "fieldname": "weather_max_plausible_temp",
    "fieldtype": "Float",
-   "label": "Highest believable maximum (\u00b0C)",
+   "label": "Highest believable maximum (°C)",
    "default": "50",
    "description": "A maximum temperature at or above this is taken as a typing slip (e.g. 2689 for 26.89): left out of the figures and named on the card."
   },
   {
    "fieldname": "weather_max_plausible_min_temp",
    "fieldtype": "Float",
-   "label": "Highest believable minimum (\u00b0C)",
+   "label": "Highest believable minimum (°C)",
    "default": "35",
    "description": "The same check for minimum temperatures."
   },
