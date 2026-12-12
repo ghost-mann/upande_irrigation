@@ -25,7 +25,7 @@ import { pagehead, statusStrip, icon } from "./shell.js";
 /* Pure helpers live in their own module so node --test can load them. Carry
  * the page's ?v= token so a deploy is not served a stale copy (see shell.js). */
 const V = new URL(import.meta.url).search;
-const { filterQuery, collectForm, formValue, inputValue, isLockedRow, cellText, panelMode, rowControls, staleGuard } = await import(
+const { filterQuery, collectForm, formValue, inputValue, isLockedRow, cellText, panelMode, rowControls, staleGuard, panelNote } = await import(
 	`./entry.js${V}`
 );
 
@@ -379,6 +379,7 @@ ${pagehead(label, "Data entry", "", `<span class="list__meta" data-e="count"></s
 	<p class="guide__lead">${esc(t.doctype)}${t.submittable && doc && doc.name ? ` · ${this.docstatusChip(doc.docstatus)}` : ""}${
 		mode.editable ? "" : ' · <span class="sev ink">read-only</span>'
 	}</p>
+	${panelNote(t, mode.editable) ? `<p class="list__meta" data-p="note">${esc(panelNote(t, mode.editable))}</p>` : ""}
 	<div class="status" data-p="status"></div>
 	<div class="entry" style="grid-template-columns:1fr 1fr">${fields.map((f) => this.fieldHtml(f, mode.editable)).join("")}</div>
 	${t.child && !t.single ? this.childHtml(mode.editable) : ""}

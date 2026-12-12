@@ -43,6 +43,11 @@ class TestValidateMapping(FrappeTestCase):
 		rows = [dict(GOOD[0]), dict(GOOD[1], farm="Elsewhere")]
 		self.assertIn("farm", validate_mapping(rows)[0])
 
+	def test_blank_and_none_section_are_the_same(self):
+		rows = [dict(GOOD[0], section=""), dict(GOOD[1], section=None)]
+		self.assertEqual(validate_mapping(rows), [])
+		self.assertIn("section", validate_mapping([dict(GOOD[0], section="S1"), dict(GOOD[1], section=None)])[0])
+
 	def test_a_duplicate_block_in_one_shift_is_a_defect(self):
 		rows = [dict(GOOD[0]), dict(GOOD[0])]
 		self.assertIn("duplicate", validate_mapping(rows)[0].lower())

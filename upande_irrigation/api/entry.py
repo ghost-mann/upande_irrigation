@@ -42,14 +42,15 @@ MAX_MISSING_SPAN = 366  # days
 
 
 def _t(doctype, date_field=None, farm_field="farm", filters=(), columns=(), form=(), child=None, read_only=False,
-       append_only=False, actions=(), edit_rows_only=False):
+       append_only=False, actions=(), edit_rows_only=False, note=""):
 	"""append_only: records can be added here, never edited (`save` refuses a `name`).
 	actions: what `act` may run on the tab's records.
 	edit_rows_only: the child rows can be edited but not added or removed here; a
-	row the client leaves out is kept (the generator owns which rows exist)."""
+	row the client leaves out is kept (the generator owns which rows exist).
+	note: one line the panel shows above the form."""
 	return {"doctype": doctype, "date_field": date_field, "farm_field": farm_field, "filters": list(filters),
 	        "columns": list(columns), "form": list(form), "child": child, "read_only": read_only,
-	        "append_only": append_only, "actions": list(actions), "edit_rows_only": edit_rows_only}
+	        "append_only": append_only, "actions": list(actions), "edit_rows_only": edit_rows_only, "note": note}
 
 
 TYPES = {
@@ -113,7 +114,8 @@ TYPES = {
 		columns=["from_date", "section", "farm", "stage", "stage_pct", "notes"],
 		form=["section", "stage", "stage_pct", "from_date", "notes"]),
 	"shifts": _t("Irrigation Scheduler", filters=["section", "block", "is_active"], child="shift_blocks",
-	             columns=_SHIFT_FIELDS, form=_SHIFT_FIELDS),
+	             columns=_SHIFT_FIELDS, form=_SHIFT_FIELDS,
+	             note="Farm, section, active, rate and coverage apply to every block of this shift."),
 }
 
 LABELS = {
@@ -235,6 +237,7 @@ def types():
 			if child else [],
 			"child_source": CHILD_SOURCE.get(tab, (None,))[0],
 			"append_only": cfg["append_only"], "actions": cfg["actions"], "edit_rows_only": cfg["edit_rows_only"],
+			"note": _(cfg["note"]) if cfg["note"] else "",
 			**_perms(cfg),
 		})
 	return out
@@ -488,6 +491,34 @@ def _replace_rows(record, fieldname, child_meta, rows, source=None, edit_only=Fa
 		record.append(fieldname, row).idx = i
 
 
+def _apply_to_shift(rows, row, values, before):
+	"""A shift is one row per block and its shift-level fields (shift_loader.
+	SHIFT_LEVEL) must agree on every row, so a change made on one row is the
+	shift's change:
+
+	- a row joining a shift (new, or renamed into it) takes each shift-level field
+	  it leaves blank from the shift's other rows (for is_active an unticked box
+	  counts as blank, and 0 rate/coverage already means "inherit");
+	- a value the save sets explicitly (on a joining row: non-blank; on an edited
+	  row: changed) is copied to every other row of the shift — the last edit wins."""
+	from upande_irrigation.migration.shift_loader import SHIFT_LEVEL
+
+	siblings = [r for r in rows if r is not row and r.shift and r.shift == row.shift]
+	if not siblings:
+		return
+	joining = before is None or before.get("shift") != row.shift
+	for field in SHIFT_LEVEL:
+		if joining:
+			explicit = field in values and values[field] not in (None, "", 0, "0")
+		else:
+			explicit = field in values and (before.get(field) or None) != (row.get(field) or None)
+		if explicit:
+			for s in siblings:
+				s.set(field, row.get(field))
+		elif joining:
+			row.set(field, siblings[0].get(field))
+
+
 def _single_rows(cfg):
 	frappe.has_permission(cfg["doctype"], "read", throw=True)
 	return frappe.get_doc(cfg["doctype"]).get(cfg["child"]) or []
@@ -512,8 +543,12 @@ def _save_single_child(cfg, doc, name):
 		row = next((r for r in single.get(cfg["child"]) if r.name == name), None)
 		if not row:
 			frappe.throw(_("Row {0} no longer exists.").format(name), frappe.DoesNotExistError)
+		before = row.as_dict()
 		row.update(values)
 	else:
+		before = None
 		row = single.append(cfg["child"], values)
+	if cfg["child"] == "shift_blocks":
+		_apply_to_shift(single.get(cfg["child"]), row, values, before)
 	single.save()
 	return {"name": row.name, **{f: row.get(f) for f in cfg["columns"]}}

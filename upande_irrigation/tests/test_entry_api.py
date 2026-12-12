@@ -172,6 +172,45 @@ class TestEntryApi(NoCommit, FrappeTestCase):
 		self.assertEqual(len(sched.shift_blocks), n)
 		self.assertEqual(next(r for r in sched.shift_blocks if r.name == saved["name"]).is_active, 0)
 
+	def _isolate(self):
+		"""These tests add shift rows to the Single; undo them so other tests listing
+		the farm's shifts do not see them."""
+		frappe.db.savepoint("te_shift")
+		self.addCleanup(lambda: (frappe.db.rollback(save_point="te_shift"),
+		                         frappe.clear_document_cache("Irrigation Scheduler", "Irrigation Scheduler")))
+
+	def _shift_rows(self, shift):
+		return [r for r in frappe.get_doc("Irrigation Scheduler").shift_blocks if r.shift == shift]
+
+	def test_a_shift_level_edit_applies_to_every_block_of_the_shift(self):
+		self._isolate()
+		self.assertIn("every block", next(t for t in E.types() if t["tab"] == "shifts")["note"])
+		two = make_warehouse("_Test Entry Block 2", parent=self.section, farm=FARM)
+		base = {"shift": "_TE - SHIFT 5", "farm": FARM, "section": self.section, "is_active": 1,
+		        "application_rate_mm_hr": 2.34, "irrigation_coverage": 59}
+		first = E.save("shifts", {**base, "block": self.block})
+		E.save("shifts", {**base, "block": two})
+		E.save("shifts", {"name": first["name"], "is_active": 0, "irrigation_coverage": 62})
+		rows = self._shift_rows("_TE - SHIFT 5")
+		self.assertEqual(len(rows), 2)
+		self.assertEqual({(r.is_active, r.irrigation_coverage) for r in rows}, {(0, 62)})
+
+	def test_a_new_block_row_inherits_the_shift_values(self):
+		self._isolate()
+		two = make_warehouse("_Test Entry Block 2", parent=self.section, farm=FARM)
+		E.save("shifts", {"shift": "_TE - SHIFT 6", "block": self.block, "farm": FARM, "section": self.section,
+		                  "is_active": 1, "application_rate_mm_hr": 2.98, "irrigation_coverage": 59})
+		# what the panel sends for a new row with those fields left blank (Check unticked)
+		E.save("shifts", {"shift": "_TE - SHIFT 6", "block": two, "farm": None, "section": None, "is_active": 0,
+		                  "application_rate_mm_hr": None, "irrigation_coverage": None})
+		rows = self._shift_rows("_TE - SHIFT 6")
+		self.assertEqual({(r.farm, r.section, r.is_active, r.application_rate_mm_hr, r.irrigation_coverage) for r in rows},
+		                 {(FARM, self.section, 1, 2.98, 59)})
+		# a value set on the new row wins for the whole shift
+		three = make_warehouse("_Test Entry Block 3", parent=self.section, farm=FARM)
+		E.save("shifts", {"shift": "_TE - SHIFT 6", "block": three, "application_rate_mm_hr": 3.1})
+		self.assertEqual({r.application_rate_mm_hr for r in self._shift_rows("_TE - SHIFT 6")}, {3.1})
+
 	def test_a_stale_save_is_refused(self):
 		w = _weather(FARM, "2026-06-01")
 		loaded = str(w.modified)

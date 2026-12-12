@@ -10,6 +10,7 @@ import {
 	panelMode,
 	rowControls,
 	staleGuard,
+	panelNote,
 } from "../../public/js/dashboard/entry.js";
 
 const WEATHER = { tab: "weather", date_field: "date", farm_field: "farm" };
@@ -146,4 +147,11 @@ test("staleGuard sends the loaded modified for a saved record, not for a new one
 	assert.deepEqual(staleGuard({ single: false }, null), {});
 	assert.deepEqual(staleGuard({ single: false }, { name: "" }), {});
 	assert.deepEqual(staleGuard({ single: true }, { name: "row1", modified: "x" }), {});
+});
+
+test("panelNote: the tab's one-line note, shown only while the panel can edit", () => {
+	const shifts = { note: "Farm, section, active, rate and coverage apply to every block of this shift." };
+	assert.equal(panelNote(shifts, true), shifts.note);
+	assert.equal(panelNote(shifts, false), "");
+	assert.equal(panelNote({}, true), "");
 });

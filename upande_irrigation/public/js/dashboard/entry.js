@@ -137,3 +137,9 @@ export function staleGuard(tab, doc) {
 	if (!doc || !doc.name || (tab && tab.single) || !doc.modified) return {};
 	return { modified: doc.modified };
 }
+
+/* The tab's one-line note (api/entry.py TYPES note), e.g. that a shift row's
+ * shift-level fields apply to every block of the shift. Only while editing. */
+export function panelNote(tab, editable) {
+	return editable && tab && tab.note ? String(tab.note) : "";
+}

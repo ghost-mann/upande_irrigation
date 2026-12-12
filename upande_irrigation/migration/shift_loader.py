@@ -23,6 +23,11 @@ SHIFT_LEVEL = ("farm", "section", "is_active", "application_rate_mm_hr", "irriga
 SECTIONS = ("23HA_SECTION - KL", "56HA_SECTION - KL", "65HA_SECTION - KL", "70HA_SECTION - KL")
 
 
+def _blank_none(value):
+	"""A blank Link reads "" from one path and None from another: the same value."""
+	return None if value == "" else value
+
+
 def validate_mapping(rows):
 	"""Human-readable defects. Empty list means the mapping is internally consistent.
 
@@ -37,7 +42,7 @@ def validate_mapping(rows):
 
 	for shift, group in sorted(by_shift.items()):
 		for field in SHIFT_LEVEL:
-			seen = {r.get(field) for r in group}
+			seen = {_blank_none(r.get(field)) for r in group}
 			if len(seen) > 1:
 				defects.append(
 					f"{shift}: rows disagree on {field} — {sorted(seen, key=str)}"
