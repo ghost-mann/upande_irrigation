@@ -80,7 +80,9 @@ def demand(agg, carried_mm, settings):
 	mm_hr = float(settings.get("default_application_rate_mm_hr") or 0)
 	coverage = float(settings.get("default_irrigation_coverage") or 0)
 
-	clean = round(float(agg.get("et_crop_mm") or 0) * kc, 4)
+	stage_pct = settings.get("stage_pct")
+	stage = 1.0 if stage_pct is None else float(stage_pct) / 100.0
+	clean = round(float(agg.get("et_crop_mm") or 0) * kc * stage, 4)
 	week_deficit = max(0.0, clean - float(agg.get("rainfall_mm") or 0))
 	carried = float(carried_mm or 0)
 	total = week_deficit + carried
