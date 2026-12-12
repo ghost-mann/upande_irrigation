@@ -1,5 +1,6 @@
 /* Setup — where each record lives, how many there are, and the gaps that make
- * other views go blank. Links only: every form is the doctype's own Desk form.
+ * other views go blank. Links only: the daily records open their Data entry tab
+ * (view_entry.js); the rest open the doctype's own Desk form.
  */
 
 import { pagehead, statusStrip, icon } from "./shell.js";
@@ -31,6 +32,16 @@ const GROUPS = [
 
 const slug = (dt) => dt.toLowerCase().replace(/ /g, "-");
 
+/* Daily records are entered on the dashboard's Data entry tabs, not in Desk. */
+const ENTRY_TAB = {
+	"Weather Reading": "entry-weather",
+	"Water Transfer": "entry-transfers",
+	"Water Meter Reading": "entry-water_meters",
+	"Electricity Meter Reading": "entry-electricity",
+	"Irrigation Run Sheet": "entry-run_sheets",
+	"Valve Event": "entry-valves",
+};
+
 export default {
 	id: "setup",
 	label: "Setup",
@@ -48,7 +59,11 @@ ${GROUPS.map(
 	<div class="tablewrap"><table class="table"><thead><tr><th>Record</th><th>What it holds</th><th class="num">Count</th><th></th></tr></thead><tbody>${items
 		.map(
 			([dt, what, single]) => `<tr><td><b>${charts.esc(dt)}</b></td><td>${charts.esc(what)}</td><td class="num" data-count="${charts.esc(dt)}">${single ? "single" : "…"}</td>
-	<td style="white-space:nowrap"><a class="btn ghost small" href="/app/${slug(dt)}" target="_blank" rel="noopener">${single ? "Open" : "List"}</a>${single || title.startsWith("Calc") || title.startsWith("Retired") ? "" : ` <a class="btn small" href="${newDocUrl(dt)}" target="_blank" rel="noopener">New</a>`}</td></tr>`
+	<td style="white-space:nowrap">${
+		ENTRY_TAB[dt]
+			? `<a class="btn ghost small" href="#${ENTRY_TAB[dt]}">List</a> <a class="btn small" href="#${ENTRY_TAB[dt]}?new=1">New</a>`
+			: `<a class="btn ghost small" href="/app/${slug(dt)}" target="_blank" rel="noopener">${single ? "Open" : "List"}</a>${single || title.startsWith("Calc") || title.startsWith("Retired") ? "" : ` <a class="btn small" href="${newDocUrl(dt)}" target="_blank" rel="noopener">New</a>`}`
+	}</td></tr>`
 		)
 		.join("")}</tbody></table></div></div>`
 ).join("")}`;

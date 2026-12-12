@@ -7,6 +7,9 @@
  *
  *   { id, label, icon, mount(el, ctx), refresh(), unmount(), pollMs }
  *
+ * plus an optional canLeave(): return false to stay (e.g. the user declined to
+ * drop unsaved edits) — the shell then keeps the view and puts its #hash back.
+ *
  * Only the active view is mounted, so polls cannot stack up behind view
  * switches — a real bug shape in the old pages, where /irrigation-now and
  * /meniscus each ran their own intervals for as long as the tab lived.
@@ -80,6 +83,11 @@ const NAV = [
 	{ id: "water", label: "Water in vs used", icon: "water", views: [["water", "Intake vs usage"], ["resources", "Water & energy charts"]] },
 	{ id: "field", label: "Field", icon: "map",
 		views: [["map", "Field map"], ["flow", "Water flow"], ["control", "Valve control"], ["iot", "IoT sensors"]] },
+	{ id: "entry", label: "Data entry", icon: "setup",
+		views: [["entry-weather", "Weather"], ["entry-transfers", "Water transfers"], ["entry-water_meters", "Water meters"],
+			["entry-electricity", "Electricity"], ["entry-valves", "Valve events"], ["entry-run_sheets", "Run sheets"],
+			["entry-expected_rain", "Expected rain"], ["entry-reservoir", "Reservoir pumping"], ["entry-sensors", "Sensors"],
+			["entry-pumps", "Pumps"], ["entry-blocks", "Blocks"], ["entry-stages", "Season stages"], ["entry-shifts", "Shifts"]] },
 	{ id: "setup", label: "Setup", icon: "setup", views: [["setup", "Records & settings"]] },
 ];
 
@@ -441,6 +449,10 @@ export class Shell {
 	go(id, { force = false } = {}) {
 		const next = this.views.has(id) ? id : DEFAULT_VIEW;
 		if (next === this.activeId && !force) return;
+		if (!force && this.active && this.active.canLeave && !this.active.canLeave()) {
+			if (location.hash.replace(/^#/, "").split("?")[0] !== this.activeId) history.replaceState(null, "", `#${this.activeId}`);
+			return;
+		}
 
 		/* Tear the old view down first: its timers must not outlive it. */
 		if (this.pollTimer) {
@@ -512,7 +524,8 @@ export class Shell {
 			drawer.hidden = !on;
 			document.body.classList.toggle("guide-open", on);
 			if (on) {
-				const here = drawer.querySelector(`[data-guide="${this.activeId}"]`);
+				const job = this.jobOf(this.activeId);
+				const here = drawer.querySelector(`[data-guide="${this.activeId}"]`) || (job && drawer.querySelector(`[data-guide="${job.id}"]`));
 				drawer.querySelectorAll("[data-guide]").forEach((s) => s.classList.toggle("on", s === here));
 				if (here) here.scrollIntoView({ block: "nearest" });
 				drawer.querySelector(".guide__close").focus();

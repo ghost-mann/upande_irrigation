@@ -43,6 +43,7 @@
     <section data-guide="today"><h3>Today</h3><p>The home screen. <b>Blocks by water deficit</b> ranks every block by how much of its irrigation allowance (RAW) the crop has used: <b>Due</b> at 100 %, <b>Soon</b> from 80 % or when the projection says within 2 days. Each row shows the latest soil reading (blank when the block has none), when it was last irrigated and what today's run sheet has for it. <b>Needs recording</b> lists today's missing weather and every meter or linked soil sensor silent for more than a day, each with <b>Enter</b>.</p></section>
     <section data-guide="soil"><h3>Irrometer reading</h3><p>Soil tension (centibars, higher = drier; above 40 cb at 30 cm is Dry) as a graph over time. Pick the <b>farm, section, block, date range</b> (or 24 h / 7 / 30 / 90 days) and <b>depth</b> above the graph. The <b>latest reading</b> panel always shows the newest value there is — a linked logger's last uplink (every 20 min), otherwise the last daily record — with its time and the change over 24 h. The graph draws the logger as an hourly mean with its min–max band (daily mean beyond 14 days) and the daily records as points. Below, every block's latest reading; a blank block offers <b>Enter reading</b> and <b>Link sensor</b>, and <b>Graph</b> opens it above.</p></section>
     <section data-guide="water"><h3>Water in vs used</h3><p><b>Intake</b> is what the main pump moved from the river into the reservoir (Water Transfer). <b>Used</b> is what the section pumps' water meters recorded. The ratio is used ÷ intake for each period. The <b>Meters</b> table has one row per Irrigation Pump Profile with its last readings and Enter buttons; add a new water or electricity meter by adding a Pump Profile with its meter factors.</p></section>
+    <section data-guide="entry"><h3>Data entry</h3><p>Every manual record type has a tab: the table follows the sidebar farm and period plus the tab's own filters. <b>New</b> adds a record; click a row to open it in the side panel, change it and <b>Save</b>. Submitted records open read-only (<b>Cancel record</b> when you may); a saved draft of a water transfer or meter reading can be <b>Submitted</b>. Valve events can only be added. Irrometer rows that came from a logger stay as recorded. Weather lists the days a farm has no reading in red.</p></section>
     <section data-guide="setup"><h3>Setup</h3><p>Every irrigation record type, what it holds, how many exist, and links to its list and a new form.</p></section>
     <section data-guide="overview"><h3>Week at a glance</h3><p>The morning check. KPI tiles for this week's water, energy and plan, and a <b>Needs attention</b> list: deficits, stale sensors, overrides left on, missing weather readings. Each alert links to where you fix it.</p></section>
     <section data-guide="planner"><h3>Irrigation plan</h3><p>Each block keeps a daily <b>water balance</b>: crop use from the pan reading, minus the rain that stays in the root zone and the irrigation actually recorded. A block is <b>due</b> once it has used its irrigation allowance (RAW, about half of what its root zone holds). <b>Today</b> is the run sheet: tick each cycle Start, Done, Partial or Skip — that is what the balance counts. <b>Week</b> shows when each shift comes due; <b>Blocks</b> each block's soil water; <b>Budget</b> needed vs recorded vs metered water. Soil, tree age and emitters come from each Irrigation Block Profile.</p></section>
@@ -94,11 +95,12 @@
   import now       from '/assets/upande_irrigation/js/dashboard/view_now.js?v={{ asset_version }}';
   import control   from '/assets/upande_irrigation/js/dashboard/view_control.js?v={{ asset_version }}';
   import flow      from '/assets/upande_irrigation/js/dashboard/view_flow.js?v={{ asset_version }}';
+  import { entryViews } from '/assets/upande_irrigation/js/dashboard/view_entry.js?v={{ asset_version }}';
 
   const shell = new Shell({
     mount: document.getElementById('ui-root'),
     boot:  window.IRRIGATION_BOOT,
-    views: [today, weather, compare, soil, weekplan, planner, now, overview, water, resources, map, flow, control, iot, setup],
+    views: [today, weather, compare, soil, weekplan, planner, now, overview, water, resources, map, flow, control, iot, ...entryViews(), setup],
   });
 
   window.IRRIGATION_SHELL = shell;
