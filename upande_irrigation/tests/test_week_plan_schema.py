@@ -84,3 +84,20 @@ class TestWeekPlanSchema(NoCommit, FrappeTestCase):
 			doc.run_method("validate")
 		doc.shift_blocks[1].irrigation_coverage = 59
 		doc.run_method("validate")  # rows that agree pass
+
+	def test_season_stage_unique_per_section_and_date(self):
+		def mk(date, section=None):
+			return frappe.get_doc({"doctype": "Irrigation Season Stage", "section": section or self.section,
+			                       "stage": "Maintenance", "from_date": date}).insert(ignore_permissions=True)
+		first = mk("2026-11-02")
+		with self.assertRaises(frappe.UniqueValidationError):
+			mk("2026-11-02")
+		mk("2026-11-09")  # another date is fine
+		mk("2026-11-02", section=make_warehouse("_TWR_SECTION", is_group=1, farm=FARM))  # another section too
+		first.notes = "re-saved"
+		first.save(ignore_permissions=True)  # a stage does not clash with itself
+		# the name only fixes (section, date) at insert: an edit must not make a twin
+		moved = frappe.get_doc("Irrigation Season Stage", mk("2026-11-16").name)
+		moved.from_date = "2026-11-02"
+		with self.assertRaises(frappe.UniqueValidationError):
+			moved.save(ignore_permissions=True)
