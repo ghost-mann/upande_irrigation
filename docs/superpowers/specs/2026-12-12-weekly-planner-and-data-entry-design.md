@@ -100,3 +100,17 @@ Endebess shifts (data, not code); pump profiles / real run windows (data); the p
 ## Left to the builder
 
 Where planned cycle times are stored before the day runs; exact balance-disagreement thresholds (start with the two rules above); panel form layout per type; test data on webstore-test.localhost (has Lokitela shifts/weather copied from live — confirm). Work in a git worktree (shared checkout rule), commits authored ghost-mann with no Claude co-author line.
+
+## Go-live
+
+1. Deploy `main` and run migrate. Migrate runs the `weekly_planner_schema` patch, adds the new doctypes and fields, and makes Irrigation User read-only on week plans.
+2. Import the shifts with `bench --site <live> execute upande_irrigation.migration.import_shifts.run` as a dry run first, and read the report.
+3. The dry run on the bench found two v15 data defects. The real run refuses until the user has settled them:
+   - (a) `65HA - SHIFT 7` includes block `DAIRY BLK 7 - KL`, which sits under `56HA_SECTION - KL`.
+   - (b) `23HA - SHIFT 1` rows point at group warehouses, so 56 of 57 shifts load.
+4. Run the real import (`--kwargs "{'dry_run': False}"`) only with the user's go-ahead.
+5. Check the Scheduler: enabled, auto-run on, run day Saturday.
+6. Generate the current week's plan from the Week plan screen with "Generate now", or via `upande_irrigation.api.weekplan.generate`, then approve it.
+7. Set `max_open_shifts` / `default_open_shifts` (default 2) per section on Setup.
+8. Irrigation User gets no Link suggestions in Data entry unless the role is given select/read on Farm, Warehouse, Irrigation Pump Profile and Tank And Valve. That is a permissions decision for the user.
+9. Endebess has no shifts, so its run sheets say "no shifts set up".
