@@ -8,7 +8,9 @@
  * System Manager and Agriculture Manager; everyone else sees the same plan
  * read-only (the server enforces the roles either way).
  *
- * No poll: a refresh would throw away figures being typed.
+ * No poll: a refresh would throw away figures being typed. Anything else that
+ * re-renders every card (week or farm change, Refresh, Generate now) asks first
+ * when a card has unsaved edits; Save and Approve re-render only their own card.
  */
 
 import { pagehead, statusStrip, icon } from "./shell.js";
@@ -16,7 +18,7 @@ import { pagehead, statusStrip, icon } from "./shell.js";
 /* Pure helpers live in their own module so node --test can load them. Carry
  * the page's ?v= token so a deploy is not served a stale copy (see shell.js). */
 const V = new URL(import.meta.url).search;
-const { rowTotals, capacityState, capacityPct, defaultWeekStart, mondayOf, cyclesByDay } = await import(`./weekplan.js${V}`);
+const { rowTotals, capacityState, capacityPct, defaultWeekStart, mondayOf, cyclesByDay, reconcile } = await import(`./weekplan.js${V}`);
 
 const MANAGERS = ["System Manager", "Agriculture Manager"];
 const CAP_TONE = { ok: "high", tight: "mid", over: "low" };
@@ -64,10 +66,13 @@ ${pagehead(
 
 		el.querySelector("#wp-week").addEventListener("change", (e) => {
 			const monday = mondayOf(e.target.value);
-			if (!monday) return;
+			if (!monday || !this.mayDiscard()) {
+				e.target.value = this.week;
+				return;
+			}
 			e.target.value = monday; /* a plan starts on a Monday; snap to it */
 			this.week = monday;
-			this.refresh();
+			this.refresh(false, true);
 		});
 		const gen = el.querySelector("#wp-generate");
 		if (gen) gen.addEventListener("click", () => this.generate(gen));
@@ -77,8 +82,27 @@ ${pagehead(
 		statusStrip(this.el.querySelector("#wp-status"), msg, kind);
 	},
 
-	async refresh(keepStatus) {
+	/* True when nothing is unsaved, or the manager agrees to drop it. */
+	mayDiscard() {
+		const cards = [...this.el.querySelectorAll("#wp-body [data-plan]")];
+		const dirty = cards.filter((c) => {
+			const plan = this.plans[Number(c.getAttribute("data-plan"))];
+			const { dirty: rows, stagePct } = this.read(c, plan);
+			return rows.length || stagePct != null;
+		});
+		if (!dirty.length) return true;
+		const names = dirty.map((c) => this.plans[Number(c.getAttribute("data-plan"))].section).join(", ");
+		return window.confirm(`Unsaved changes on ${names} will be lost. Continue?`);
+	},
+
+	/* The shell calls refresh() bare on a farm change or the topbar Refresh;
+	 * `confirmed` is passed by callers that already asked. */
+	async refresh(keepStatus, confirmed) {
 		const { api, filters } = this.ctx;
+		if (!confirmed && this.canEdit && !this.mayDiscard()) {
+			this.status("Not reloaded — save or undo your changes first. The plans shown are not filtered by the new choice.", "warn");
+			return;
+		}
 		if (!keepStatus) this.status("");
 		const body = this.el.querySelector("#wp-body");
 		try {
@@ -92,6 +116,7 @@ ${pagehead(
 
 	async generate(btn) {
 		const { api, filters } = this.ctx;
+		if (!this.mayDiscard()) return;
 		btn.disabled = true;
 		this.status("Generating the week's plans…", "ok");
 		try {
@@ -105,7 +130,7 @@ ${pagehead(
 					: "No section with active shifts — nothing to plan.",
 				"ok"
 			);
-			await this.refresh(true);
+			await this.refresh(true, true);
 		} catch (err) {
 			this.status(`Could not generate: ${err.message}`);
 		} finally {
@@ -122,28 +147,42 @@ ${pagehead(
 			return;
 		}
 		body.innerHTML = this.plans.map((p, i) => this.card(p, i)).join("");
+		body.querySelectorAll("[data-plan]").forEach((card) => this.bind(card));
+	},
+
+	/* Swap one card for its plan as the server now has it; the other cards and
+	 * their unsaved edits are left alone. */
+	replaceCard(card, plan) {
+		const i = Number(card.getAttribute("data-plan"));
+		this.plans[i] = plan;
+		const tmp = document.createElement("div");
+		tmp.innerHTML = this.card(plan, i);
+		const fresh = tmp.firstElementChild;
+		card.replaceWith(fresh);
+		this.bind(fresh);
+	},
+
+	bind(card) {
 		if (!this.canEdit) return;
-		body.querySelectorAll("[data-plan]").forEach((card) => {
-			const plan = this.plans[Number(card.getAttribute("data-plan"))];
-			card.querySelectorAll("tr[data-shift]").forEach((tr) => {
-				const each = tr.querySelector('[data-f="hours_per_cycle"]');
-				tr.querySelectorAll('[data-f="hours"], [data-f="cycles"]').forEach((inp) =>
-					inp.addEventListener("input", () => {
-						/* hours or cycles moved: h/cycle follows unless the manager sets it after */
-						const h = n(tr.querySelector('[data-f="hours"]').value);
-						const c = Math.round(n(tr.querySelector('[data-f="cycles"]').value));
-						each.value = c > 0 ? String(Math.round((h / c) * 100) / 100) : "0";
-						this.live(card, plan);
-					})
-				);
-				each.addEventListener("input", () => this.live(card, plan));
+		const plan = () => this.plans[Number(card.getAttribute("data-plan"))];
+		card.querySelectorAll("tr[data-shift]").forEach((tr) => {
+			const inp = (f) => tr.querySelector(`[data-f="${f}"]`);
+			["hours", "cycles", "hours_per_cycle"].forEach((f) => {
+				inp(f).addEventListener("input", () => this.live(card, plan()));
+				/* on change (blur / Enter), not per keystroke: typing "0.5" passes
+				 * through "0", which would wipe the row's cycles */
+				inp(f).addEventListener("change", () => {
+					const r = reconcile({ hours: inp("hours").value, cycles: inp("cycles").value, hours_per_cycle: inp("hours_per_cycle").value }, f);
+					if (r) ["hours", "cycles", "hours_per_cycle"].forEach((k) => (inp(k).value = String(r[k])));
+					this.live(card, plan());
+				});
 			});
-			const sp = card.querySelector("[data-stage-pct]");
-			if (sp) sp.addEventListener("input", () => this.live(card, plan));
-			card.querySelector("[data-save]").addEventListener("click", (e) => this.save(card, plan, e.currentTarget));
-			const ap = card.querySelector("[data-approve]");
-			if (ap) ap.addEventListener("click", (e) => this.approve(card, plan, e.currentTarget));
 		});
+		const sp = card.querySelector("[data-stage-pct]");
+		if (sp) sp.addEventListener("input", () => this.live(card, plan()));
+		card.querySelector("[data-save]").addEventListener("click", (e) => this.save(card, plan(), e.currentTarget));
+		const ap = card.querySelector("[data-approve]");
+		if (ap) ap.addEventListener("click", (e) => this.approve(card, plan(), e.currentTarget));
 	},
 
 	statusChip(p) {
@@ -276,10 +315,15 @@ ${pagehead(
 		const dirty = [];
 		card.querySelectorAll("tr[data-shift]").forEach((tr) => {
 			const shift = tr.getAttribute("data-shift");
-			const v = (f) => n(tr.querySelector(`[data-f="${f}"]`).value);
+			const o = loaded.get(shift) || {};
+			/* a blank input is not an edit: it reads as the loaded figure */
+			const v = (f) => {
+				const el = tr.querySelector(`[data-f="${f}"]`);
+				const raw = el ? String(el.value).trim() : "";
+				return raw === "" ? n(o[f]) : n(raw);
+			};
 			const row = { shift, hours: v("hours"), cycles: Math.round(v("cycles")), hours_per_cycle: v("hours_per_cycle") };
 			rows.push(row);
-			const o = loaded.get(shift) || {};
 			if (
 				Math.abs(row.hours - n(o.hours)) > 1e-6 ||
 				row.cycles !== Math.round(n(o.cycles)) ||
@@ -312,8 +356,8 @@ ${pagehead(
 		if (!dirty.length && stagePct == null) return false;
 		const args = { plan: plan.name, rows: dirty };
 		if (stagePct != null) args.stage_pct = stagePct;
-		await this.ctx.api.post(`${M}save_rows`, args);
-		return true;
+		const { data } = await this.ctx.api.post(`${M}save_rows`, args);
+		return data;
 	},
 
 	async save(card, plan, btn) {
@@ -321,11 +365,11 @@ ${pagehead(
 		try {
 			const saved = await this.persist(card, plan);
 			this.status(saved ? `${plan.name} saved — preview re-laid.` : "Nothing changed.", "ok");
-			if (saved) await this.refresh(true);
+			if (saved) this.replaceCard(card, saved);
 		} catch (err) {
 			this.status(`Could not save ${plan.name}: ${err.message}`);
 		} finally {
-			btn.disabled = false;
+			btn.disabled = false; /* a replaced card's button is gone; harmless */
 		}
 	},
 
@@ -334,9 +378,9 @@ ${pagehead(
 		try {
 			/* unsaved figures are what the manager is approving: save them first */
 			await this.persist(card, plan);
-			await this.ctx.api.post(`${M}approve`, { plan: plan.name });
+			const { data } = await this.ctx.api.post(`${M}approve`, { plan: plan.name });
 			this.status(`${plan.name} approved.`, "ok");
-			await this.refresh(true);
+			this.replaceCard(card, data);
 		} catch (err) {
 			this.status(`Could not approve ${plan.name}: ${err.message}`);
 			btn.disabled = false;

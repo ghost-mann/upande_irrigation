@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { rowTotals, capacityState, defaultWeekStart, cyclesByDay } from "../../public/js/dashboard/weekplan.js";
+import { rowTotals, capacityState, defaultWeekStart, cyclesByDay, reconcile } from "../../public/js/dashboard/weekplan.js";
 
 test("rowTotals sums hours and cycles, tolerating blanks and strings", () => {
 	assert.deepEqual(rowTotals([]), { hours: 0, cycles: 0 });
@@ -53,4 +53,36 @@ test("cyclesByDay groups placed cycles by date in time order, not-placed last", 
 	assert.deepEqual(days[0].cycles.map((c) => c.planned_start), ["2026-12-14 06:00:00", "2026-12-14 09:00:00"]);
 	assert.equal(days[2].cycles[0].shift, "C");
 	assert.deepEqual(cyclesByDay(null), []);
+});
+
+const laid = (r) => r.cycles * r.hours_per_cycle;
+
+test("reconcile: h/cycle edited sets hours = cycles × h/cycle (the 3 × 3.33 case)", () => {
+	const r = reconcile({ hours: 10, cycles: 3, hours_per_cycle: 3.33 }, "hours_per_cycle");
+	assert.deepEqual(r, { hours: 9.99, cycles: 3, hours_per_cycle: 3.33 });
+	assert.equal(r.hours, Math.round(laid(r) * 1e4) / 1e4);
+});
+
+test("reconcile: hours edited keeps cycles, h/cycle at 4 dp, laid within 0.001 h", () => {
+	const r = reconcile({ hours: 10, cycles: 3, hours_per_cycle: 2 }, "hours");
+	assert.deepEqual(r, { hours: 10, cycles: 3, hours_per_cycle: 3.3333 });
+	assert.ok(Math.abs(laid(r) - r.hours) < 0.001);
+});
+
+test("reconcile: cycles edited keeps hours and re-cuts h/cycle", () => {
+	assert.deepEqual(reconcile({ hours: 9, cycles: 2, hours_per_cycle: 3 }, "cycles"), { hours: 9, cycles: 2, hours_per_cycle: 4.5 });
+	assert.deepEqual(reconcile({ hours: 9, cycles: 2.6, hours_per_cycle: 3 }, "cycles"), { hours: 9, cycles: 3, hours_per_cycle: 3 });
+});
+
+test("reconcile: hours on no cycles gets one cycle; no cycles or no hours means nothing laid", () => {
+	assert.deepEqual(reconcile({ hours: 5, cycles: 0, hours_per_cycle: 0 }, "hours"), { hours: 5, cycles: 1, hours_per_cycle: 5 });
+	assert.deepEqual(reconcile({ hours: 5, cycles: 0, hours_per_cycle: 2 }, "cycles"), { hours: 0, cycles: 0, hours_per_cycle: 0 });
+	assert.deepEqual(reconcile({ hours: 0, cycles: 2, hours_per_cycle: 3 }, "hours"), { hours: 0, cycles: 0, hours_per_cycle: 0 });
+	assert.deepEqual(reconcile({ hours: 6, cycles: 0, hours_per_cycle: 2 }, "hours_per_cycle"), { hours: 2, cycles: 1, hours_per_cycle: 2 });
+});
+
+test("reconcile: a blank edited field is not an edit", () => {
+	assert.equal(reconcile({ hours: "", cycles: 3, hours_per_cycle: 3 }, "hours"), null);
+	assert.equal(reconcile({ hours: 9, cycles: " ", hours_per_cycle: 3 }, "cycles"), null);
+	assert.equal(reconcile({ hours: 9, cycles: 3, hours_per_cycle: "" }, "hours_per_cycle"), null);
 });

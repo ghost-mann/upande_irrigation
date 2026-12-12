@@ -77,3 +77,42 @@ export function cyclesByDay(cycles) {
 		});
 	return [...groups.entries()].map(([date, list]) => ({ date, cycles: list }));
 }
+
+const r4 = (v) => Math.round(v * 1e4) / 1e4;
+const NONE = { hours: 0, cycles: 0, hours_per_cycle: 0 };
+
+/* Keep a shift row's hours, cycles and hours per cycle consistent after the
+ * manager edits one of them (`changed`). The server lays cycles × h/cycle, so
+ * that product is what "hours" must mean.
+ *
+ * Rounding: h/cycle is carried at 4 dp, the precision the server stores.
+ *   - h/cycle edited: hours = cycles × h/cycle (4 dp), exact — 3 × 3.33 = 9.99.
+ *   - hours or cycles edited: the hours typed stay; h/cycle = hours ÷ cycles at
+ *     4 dp, so what is laid differs from hours by under 0.00005 h per cycle
+ *     (10 h over 3 cycles lays 9.9999 h) — below anything the sheet shows.
+ * Cycles are whole; hours on no cycles get one; no hours or no cycles is
+ * nothing laid. A blank edited field is not an edit: returns null. */
+export function reconcile(row, changed) {
+	const raw = row ? row[changed] : "";
+	if (raw == null || String(raw).trim() === "") return null;
+	const v = Math.max(0, num(raw));
+	let hours = Math.max(0, num(row.hours));
+	let cycles = Math.max(0, Math.round(num(row.cycles)));
+	let each = Math.max(0, num(row.hours_per_cycle));
+	if (changed === "hours_per_cycle") {
+		if (v <= 0) return { ...NONE };
+		cycles = Math.max(1, cycles);
+		return { hours: r4(cycles * v), cycles, hours_per_cycle: r4(v) };
+	}
+	if (changed === "hours") {
+		if (v <= 0) return { ...NONE };
+		cycles = Math.max(1, cycles);
+		return { hours: r4(v), cycles, hours_per_cycle: r4(v / cycles) };
+	}
+	/* cycles */
+	cycles = Math.round(v);
+	if (cycles <= 0) return { ...NONE };
+	if (hours <= 0) hours = cycles * each;
+	if (hours <= 0) return { ...NONE };
+	return { hours: r4(hours), cycles, hours_per_cycle: r4(hours / cycles) };
+}
