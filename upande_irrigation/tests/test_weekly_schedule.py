@@ -49,7 +49,7 @@ class TestWeeklySchedule(NoCommit, FrappeTestCase):
 
 	def test_saturday_after_run_hour_generates(self):
 		self.assertEqual(daily.maybe_weekly(D(2026, 12, 5, 6)), "generated")
-		self.assertEqual(self.calls[0][1].get("week_start") or self.calls[0][0][1], WEEK)
+		self.assertEqual(self.calls[0][1]["week_start"], WEEK)
 
 	def test_before_run_hour_is_idle(self):
 		self.assertEqual(daily.maybe_weekly(D(2026, 12, 5, 4)), "idle")
@@ -90,3 +90,22 @@ class TestWeeklySchedule(NoCommit, FrappeTestCase):
 		self.assertTrue(le.called)
 		self._gen.start()
 		self.assertEqual(daily.maybe_weekly(D(2026, 12, 5, 7)), "generated")
+
+	def test_bad_run_hour_does_not_break_morning_sheet(self):
+		# run_hour 24 would make the morning run never fire either, so break the
+		# weekly window itself and check the morning sheet is still generated.
+		now = D(2026, 12, 4, 6)
+		with patch.object(daily, "_weekly_window", side_effect=ValueError("bad hour")), \
+		     patch.object(frappe.utils, "now_datetime", return_value=now), \
+		     patch.object(frappe, "log_error") as le, \
+		     patch("upande_irrigation.api.runsheet.generate") as morning:
+			daily.maybe_run()
+		self.assertTrue(le.called)
+		self.assertTrue(morning.called)
+
+	def test_run_hour_24_is_idle_not_raise(self):
+		frappe.db.set_single_value("Irrigation Scheduler", "run_hour", 24)
+		frappe.clear_document_cache("Irrigation Scheduler", "Irrigation Scheduler")
+		with patch.object(frappe, "log_error") as le:
+			self.assertEqual(daily.maybe_weekly(D(2026, 12, 5, 6)), "idle")
+		self.assertTrue(le.called)

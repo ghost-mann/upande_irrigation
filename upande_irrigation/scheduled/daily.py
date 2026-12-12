@@ -28,18 +28,18 @@ def _weekly_window(now, day, hour):
 def maybe_weekly(now=None):
 	"""Saturday draft of next week's plans, then an hourly refresh of the Drafts whose
 	weather is still short, until Monday's run hour. Returns generated/refreshed/idle."""
-	cfg = frappe.get_cached_doc("Irrigation Scheduler")
-	if not cfg.enabled or not cfg.auto_run_enabled:
-		return "idle"
-	now = now or frappe.utils.now_datetime()
-	hour = int(cfg.run_hour if cfg.run_hour not in (None, "") else 5)
-	day = DAYS.index(cfg.run_day_of_week) if cfg.run_day_of_week in DAYS else 5
-	window = _weekly_window(now, day, hour)
-	if not window:
-		return "idle"
-	week_start = str(window[1].date())
 	previous_user = frappe.session.user
 	try:
+		cfg = frappe.get_cached_doc("Irrigation Scheduler")
+		if not cfg.enabled or not cfg.auto_run_enabled:
+			return "idle"
+		now = now or frappe.utils.now_datetime()
+		hour = int(cfg.run_hour if cfg.run_hour not in (None, "") else 5)
+		day = DAYS.index(cfg.run_day_of_week) if cfg.run_day_of_week in DAYS else 5
+		window = _weekly_window(now, day, hour)
+		if not window:
+			return "idle"
+		week_start = str(window[1].date())
 		from upande_irrigation.api import weekplan
 
 		frappe.set_user("Administrator")
@@ -54,9 +54,14 @@ def maybe_weekly(now=None):
 		                        "weather_days": ["<", minimum]}, fields=["name", "farm"]):
 			if not frappe.db.exists("Irrigation Week Plan Shift", {"parent": p.name, "edited": 1}):
 				farms.add(p.farm)
+		done = 0
 		for farm in sorted(farms):
-			weekplan.generate(farm=farm, week_start=week_start, force=False)
-		return "refreshed" if farms else "idle"
+			try:
+				weekplan.generate(farm=farm, week_start=week_start, force=False)
+				done += 1
+			except Exception:
+				frappe.log_error(title="Upande Irrigation — weekly plan failed")
+		return "refreshed" if done else "idle"
 	except Exception:
 		frappe.log_error(title="Upande Irrigation — weekly plan failed")
 		return "idle"
