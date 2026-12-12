@@ -71,6 +71,7 @@
     organisation: {{ organisation | tojson }},
     farms: {{ farms | tojson }},
     today: {{ today | tojson }},
+    roles: {{ roles | tojson }},
   };
   window.csrf_token = window.IRRIGATION_BOOT.csrf_token;
 </script>
@@ -83,6 +84,7 @@
   import water     from '/assets/upande_irrigation/js/dashboard/view_water.js?v={{ asset_version }}';
   import setup     from '/assets/upande_irrigation/js/dashboard/view_setup.js?v={{ asset_version }}';
   import overview  from '/assets/upande_irrigation/js/dashboard/view_overview.js?v={{ asset_version }}';
+  import weekplan  from '/assets/upande_irrigation/js/dashboard/view_weekplan.js?v={{ asset_version }}';
   import planner   from '/assets/upande_irrigation/js/dashboard/view_planner.js?v={{ asset_version }}';
   import weather   from '/assets/upande_irrigation/js/dashboard/view_weather.js?v={{ asset_version }}';
   import compare   from '/assets/upande_irrigation/js/dashboard/view_compare.js?v={{ asset_version }}';
@@ -96,7 +98,7 @@
   const shell = new Shell({
     mount: document.getElementById('ui-root'),
     boot:  window.IRRIGATION_BOOT,
-    views: [today, weather, compare, soil, planner, now, overview, water, resources, map, flow, control, iot, setup],
+    views: [today, weather, compare, soil, weekplan, planner, now, overview, water, resources, map, flow, control, iot, setup],
   });
 
   window.IRRIGATION_SHELL = shell;

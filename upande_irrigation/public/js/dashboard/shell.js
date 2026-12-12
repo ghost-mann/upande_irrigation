@@ -76,7 +76,7 @@ const NAV = [
 	{ id: "weather", label: "Weather", icon: "weather", views: [["weather", "Daily weather"], ["compare", "Compare years"]] },
 	{ id: "soil", label: "Soil water", icon: "soil", views: [["soil", "Irrometer reading"]] },
 	{ id: "plan", label: "Schedule & plan", icon: "planner",
-		views: [["planner", "Irrigation plan"], ["now", "Irrigation now"], ["overview", "Week at a glance"]] },
+		views: [["weekplan", "Week plan"], ["planner", "Irrigation plan"], ["now", "Irrigation now"], ["overview", "Week at a glance"]] },
 	{ id: "water", label: "Water in vs used", icon: "water", views: [["water", "Intake vs usage"], ["resources", "Water & energy charts"]] },
 	{ id: "field", label: "Field", icon: "map",
 		views: [["map", "Field map"], ["flow", "Water flow"], ["control", "Valve control"], ["iot", "IoT sensors"]] },

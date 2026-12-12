@@ -51,6 +51,9 @@ def get_context(context):
     context.asset_version = _asset_version()
     context.user_label = _user_label()
     context.user_initials = _initials(context.user_label)
+    # Views hide manager-only actions (Week plan: save / approve / generate) for
+    # readers. The server still enforces the roles; this only spares a click.
+    context.roles = frappe.get_roles()
 
     return context
 
