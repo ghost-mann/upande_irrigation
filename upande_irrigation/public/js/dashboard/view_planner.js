@@ -17,6 +17,9 @@
  */
 
 import { pagehead, kpi, statusStrip, icon } from "./shell.js";
+/* same cache-busting query as this module, so a rebuild reaches the helper too */
+const V = new URL(import.meta.url).search;
+const { netMmText } = await import(`./weekplan.js${V}`);
 
 const TABS = [
 	["today", "Today"],
@@ -219,7 +222,7 @@ ${pagehead(
 	<td><b>${charts.esc(r.shift)}</b>${r.kind === "Ahead" ? ' <span class="sev gold">ahead</span>' : ""}<div class="list__meta">${charts.esc(r.pump || "")}</div></td>
 	<td>${r.cycle_no || 1}/${r.cycles || 1}</td>
 	<td class="num">${charts.fmtNum(r.planned_hours, 1)}${actual}</td>
-	<td class="num">${r.net_mm != null ? `${charts.fmtNum(r.net_mm, 0)} mm` : "—"}</td>
+	<td class="num">${netMmText(r, charts.fmtNum)}</td>
 	<td>${blocks}${why ? `<div class="list__meta rs-why">${charts.esc(why)}</div>` : ""}</td>
 	<td><span class="sev ${STATUS_TONE[r.status] || "ink"}">${charts.esc(r.status)}</span></td>
 	<td class="rs-acts">${acts.map(([s, l]) => `<button class="btn ghost small" type="button" data-run="${charts.esc(r.name)}" data-act="${s}" data-from="${charts.esc(r.status)}">${l}</button>`).join("")}</td>

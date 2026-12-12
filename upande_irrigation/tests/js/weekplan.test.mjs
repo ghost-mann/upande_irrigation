@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { rowTotals, capacityState, defaultWeekStart, cyclesByDay, reconcile, savedLine } from "../../public/js/dashboard/weekplan.js";
+import { rowTotals, capacityState, defaultWeekStart, cyclesByDay, reconcile, savedLine, netMmText } from "../../public/js/dashboard/weekplan.js";
 
 test("rowTotals sums hours and cycles, tolerating blanks and strings", () => {
 	assert.deepEqual(rowTotals([]), { hours: 0, cycles: 0 });
@@ -99,4 +99,11 @@ test("savedLine adds the one-line run-sheet note after a save or approve", () =>
 		msg: "WP-1 saved. could not be updated",
 		kind: "warn",
 	});
+});
+
+test("netMmText: a row from a week plan has no balance mm (stored 0) — a dash, not 0 mm", () => {
+	assert.equal(netMmText({ week_plan: "IWP-1", net_mm: 0 }, (v) => String(v)), "—");
+	assert.equal(netMmText({ net_mm: null }, (v) => String(v)), "—");
+	assert.equal(netMmText({ net_mm: 12 }, (v) => String(v)), "12 mm");
+	assert.equal(netMmText({ week_plan: "", net_mm: 0 }, (v) => String(v)), "0 mm");
 });

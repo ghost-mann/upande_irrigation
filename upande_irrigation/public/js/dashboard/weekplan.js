@@ -125,3 +125,10 @@ export function savedLine(msg, res) {
 	if (!note) return { msg, kind: "ok" };
 	return { msg: `${msg} ${note}`, kind: res.today_updated ? "ok" : "warn" };
 }
+
+/* A run-sheet row's net mm. Rows placed from a week plan carry no balance figure
+ * (net_mm is a Float stored as 0), so they show a dash rather than "0 mm". */
+export function netMmText(r, fmt) {
+	if (!r || r.week_plan || r.net_mm == null) return "—";
+	return `${fmt(r.net_mm, 0)} mm`;
+}
