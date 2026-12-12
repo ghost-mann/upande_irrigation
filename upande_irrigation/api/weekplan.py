@@ -145,15 +145,18 @@ def _measure(plan, farm, section, week_start, settings):
 	                        fields=["stage", "stage_pct", "from_date"])
 	stage = W.stage_for(stages, week_start)
 	notes = [] if ok else [why]
-	if stage:
-		stage_pct = float(stage["stage_pct"] or 0)
+	if plan.get("stage_overridden"):
+		# the manager's stage % on this plan outlives a refresh
+		stage_pct, stage_name = float(plan.stage_pct or 0), plan.stage or ""
+	elif stage:
+		stage_pct, stage_name = float(stage["stage_pct"] or 0), stage["stage"]
 	else:
-		stage_pct = 100.0
+		stage_pct, stage_name = 100.0, ""
 		notes.append(NO_STAGE)
 	d = demand.demand(agg, 0, {**settings, "stage_pct": stage_pct})
 	plan.update({
 		"measured_from": start, "measured_to": end,
-		"stage": stage["stage"] if stage else "", "stage_pct": stage_pct,
+		"stage": stage_name, "stage_pct": stage_pct,
 		"et_crop_mm": agg["et_crop_mm"], "kc": settings["et_crop_coefficient"], "rain_mm": agg["rainfall_mm"],
 		"deficit_mm": d["week_deficit_mm"] if ok else 0, "weather_days": agg["days"],
 		"weather_note": "; ".join(notes),
@@ -301,14 +304,18 @@ def _generate_section(farm, section, shift_names, week_start, settings, force):
 
 
 @frappe.whitelist(methods=["POST"])
-def save_rows(plan, rows):
+def save_rows(plan, rows, stage_pct=None):
 	"""The manager's figures per shift. Allowed on Draft and Approved; re-lays the
-	preview from today on."""
+	preview from today on. `stage_pct` overrides the season stage on this plan:
+	every row is re-sized from the plan's stored measured week with it (edited rows
+	keep their figures) and a refresh keeps it."""
 	frappe.only_for(MANAGERS)
 	if isinstance(rows, str):
 		rows = json.loads(rows)
 	doc = frappe.get_doc(PLAN, plan)
 	settings = _settings()
+	if stage_pct not in (None, ""):
+		_override_stage(doc, frappe.utils.flt(stage_pct), settings)
 	by_shift = {r.shift: r for r in doc.rows}
 	for given in rows or []:
 		row = by_shift.get(given.get("shift"))
@@ -329,6 +336,29 @@ def save_rows(plan, rows):
 	doc.save(ignore_permissions=True)
 	frappe.db.commit()
 	return _payload(doc, settings)
+
+
+def _override_stage(plan, stage_pct, settings):
+	"""Re-size every row from the plan's stored et_crop_mm / rain_mm / kc at
+	`stage_pct`. A plan short of weather stays at 0 h."""
+	if stage_pct < 0:
+		frappe.throw("Stage % cannot be negative.")
+	plan.stage_pct, plan.stage_overridden = stage_pct, 1
+	cfg = {**settings, "et_crop_coefficient": float(plan.kc or settings["et_crop_coefficient"])}
+	agg = {"days": plan.weather_days, "et_crop_mm": float(plan.et_crop_mm or 0), "rainfall_mm": float(plan.rain_mm or 0)}
+	ok = int(plan.weather_days or 0) >= int(settings["min_weather_days"])
+	if ok:
+		plan.deficit_mm = demand.demand(agg, 0, {**cfg, "stage_pct": stage_pct})["week_deficit_mm"]
+	for r in plan.rows:
+		if ok:
+			sp = W.shift_plan(agg, float(r.mm_hr or 0), float(r.coverage_pct or 0), stage_pct, cfg)
+			computed, cycles, each = sp["computed_hours"], sp["cycles"], sp["hours_per_cycle"]
+		else:
+			computed, cycles, each = 0.0, 0, 0.0
+		r.computed_hours = computed
+		if not r.edited:
+			r.hours, r.cycles, r.hours_per_cycle = computed, cycles, each
+		r.edited = 1 if _is_edited(r, settings) else 0
 
 
 @frappe.whitelist(methods=["POST"])

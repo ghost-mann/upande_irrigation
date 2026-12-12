@@ -171,6 +171,41 @@ class TestWeekPlanApi(NoCommit, FrappeTestCase):
 		with self.assertRaises(frappe.ValidationError):
 			WP.save_rows(name, [{"shift": "_TWP - SHIFT 9", "hours": 1, "cycles": 1, "hours_per_cycle": 1}])
 
+	def test_stage_override_recomputes_rows(self):
+		WP.generate(FARM, WEEK)
+		name = self.plan().name
+		WP.save_rows(name, [{"shift": "_TWP - SHIFT 1", "hours": 10, "cycles": 2, "hours_per_cycle": 5}], stage_pct=50)
+		p = self.plan()
+		self.assertEqual((p.stage_pct, p.stage_overridden), (50, 1))
+		half = _hours(30.4 * 0.65 * 0.5)
+		one = p.rows[0]
+		self.assertEqual((one.hours, one.cycles, one.hours_per_cycle, one.edited), (10, 2, 5, 1))
+		for r in p.rows[1:]:
+			self.assertAlmostEqual(r.computed_hours, half, places=2)
+			self.assertAlmostEqual(r.hours, half, places=2)
+			self.assertEqual(r.cycles, 2)
+			self.assertAlmostEqual(r.hours_per_cycle, half / 2, places=3)
+			self.assertFalse(r.edited)
+			self.assertEqual(len([c for c in p.cycles if c.shift == r.shift]), 2)
+		self.assertAlmostEqual(p.deficit_mm, 30.4 * 0.65 * 0.5, places=3)
+		self.assertAlmostEqual(p.planned_hours, 10 + 2 * half, places=2)
+
+	def test_refresh_keeps_stage_override(self):
+		WP.generate(FARM, WEEK)
+		WP.save_rows(self.plan().name, [], stage_pct=50)
+		WP.generate(FARM, WEEK)
+		p = self.plan()
+		self.assertEqual((p.stage_pct, p.stage_overridden), (50, 1))
+		for r in p.rows:
+			self.assertAlmostEqual(r.computed_hours, _hours(30.4 * 0.65 * 0.5), places=2)
+		self.assertNotIn("no season stage", p.weather_note or "")
+
+	def test_irrigation_user_cannot_write_plans(self):
+		perms = {p.role: p for p in frappe.get_meta("Irrigation Week Plan").permissions}
+		self.assertEqual((perms["Irrigation User"].read, perms["Irrigation User"].write), (1, 0))
+		for role in ("System Manager", "Agriculture Manager"):
+			self.assertEqual(perms[role].write, 1)
+
 	def test_mid_week_edit_keeps_past_preview(self):
 		WP.generate(FARM, WEEK)
 		WP.approve(self.plan().name)

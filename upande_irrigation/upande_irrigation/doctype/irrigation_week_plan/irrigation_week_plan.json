@@ -17,6 +17,7 @@
   "not_approved_used",
   "stage",
   "stage_pct",
+  "stage_overridden",
   "et_crop_mm",
   "kc",
   "rain_mm",
@@ -97,6 +98,14 @@
    "label": "Stage %"
   },
   {
+   "default": "0",
+   "description": "Stage % set by hand on this plan; a refresh keeps it.",
+   "fieldname": "stage_overridden",
+   "fieldtype": "Check",
+   "label": "Stage % overridden",
+   "read_only": 1
+  },
+  {
    "fieldname": "et_crop_mm",
    "fieldtype": "Float",
    "label": "ET crop (mm)"
@@ -157,7 +166,7 @@
  "index_web_pages_for_search": 0,
  "istable": 0,
  "links": [],
- "modified": "2026-12-12 00:00:00.000000",
+ "modified": "2026-12-12 12:00:00.000000",
  "modified_by": "Administrator",
  "module": "Upande Irrigation",
  "name": "Irrigation Week Plan",
@@ -199,7 +208,7 @@
    "role": "Irrigation User",
    "permlevel": 0,
    "read": 1,
-   "write": 1,
+   "write": 0,
    "create": 0,
    "delete": 0,
    "report": 1,
