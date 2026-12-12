@@ -35,6 +35,8 @@ NO_SECTION = "shifts with no section (set Section on the shift rows) — not pla
 DUE_FLAG = "blocks are due by the water balance but the plan gives no hours"
 WET_FLAG = "blocks are wet by the water balance (<50 % of RAW)"
 WET_FRACTION = 0.5
+BALANCE_SAVEPOINT = "irr_balance_check"
+PASSED = "today's run window has already passed"
 
 
 def _settings():
@@ -302,7 +304,7 @@ def plan_from_week(farm, date, skip_shifts=(), kept=None):
 		for p in placed:
 			why = list(reasons)
 			if p["status"] != W.PLACED:
-				why.append("no run window for this pump today" if not windows else "the pump's run windows are full today")
+				why.append(_unplaced_reason(windows, not_before, p["planned_hours"]))
 			rows.append({
 				"shift": p["shift"], "section": section, "week_plan": plan.name, "pump": pump, "kind": "Due",
 				"cycle_no": p["cycle_no"], "cycles": count[p["shift"]], "lane": p["lane"],
@@ -311,6 +313,18 @@ def plan_from_week(farm, date, skip_shifts=(), kept=None):
 			})
 	rows.sort(key=lambda r: (r["section"], r["planned_start"] or datetime.datetime.max, r["lane"] or 0, r["shift"]))
 	return rows, notes
+
+
+def _unplaced_reason(windows, not_before, hours):
+	"""Why a cycle found no slot today: no window at all; the clock (the cycle
+	would fit an empty window but not what is left of any after `not_before`);
+	else the windows are full."""
+	if not windows:
+		return "no run window for this pump today"
+	length = datetime.timedelta(hours=float(hours or 0))
+	if not_before and any(e - s >= length for s, e in windows) and not any(e - max(s, not_before) >= length for s, e in windows):
+		return PASSED
+	return "the pump's run windows are full today"
 
 
 def balance_flags(farm, date, rows):
@@ -337,10 +351,17 @@ def balance_flags(farm, date, rows):
 
 def _balance_check(farm, date, rows):
 	"""Bring the balance up to date and write balance_flags onto the plans' rows.
-	A failure here is logged and skipped: the balance never stops the sheet."""
-	frappe.db.savepoint("irr_balance_check")
+	A failure here is logged and skipped: the balance never stops the sheet.
+
+	The rebuild runs first, outside the savepoint: BA.rebuild ends with a COMMIT,
+	and a COMMIT releases every savepoint, so one taken before it would be gone
+	by the time a later failure tried to roll back to it."""
 	try:
 		_ensure_balance(farm, date)
+	except Exception:
+		frappe.log_error(title="Upande Irrigation — run sheet balance rebuild failed", message=frappe.get_traceback())
+	frappe.db.savepoint(BALANCE_SAVEPOINT)
+	try:
 		plans = [p for p in _plans(farm, date)[0].values() if p]
 		today = {}
 		for r in rows:
@@ -357,8 +378,12 @@ def _balance_check(farm, date, rows):
 			if changed:
 				p.save(ignore_permissions=True)
 	except Exception:
-		frappe.db.rollback(save_point="irr_balance_check")
-		frappe.log_error(title="Upande Irrigation — run sheet balance check failed", message=frappe.get_traceback())
+		trace = frappe.get_traceback()
+		try:
+			frappe.db.rollback(save_point=BALANCE_SAVEPOINT)
+		except Exception:
+			pass  # the savepoint went with a commit; nothing of ours to undo
+		frappe.log_error(title="Upande Irrigation — run sheet balance check failed", message=trace)
 
 
 @frappe.whitelist(methods=["POST"])

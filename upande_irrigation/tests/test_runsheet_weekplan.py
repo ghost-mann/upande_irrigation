@@ -208,3 +208,47 @@ class TestRunSheetFromWeekPlan(NoCommit, FrappeTestCase):
 			self.assertTrue(mine, section)
 			self.assertEqual({r.pump for r in mine}, {f"{section} pump"})
 			self.assertIn(six, [frappe.utils.get_datetime(r.planned_start) for r in mine])
+
+	def test_a_commit_inside_the_balance_rebuild_cannot_break_the_cron(self):
+		"""BA.rebuild ends with a COMMIT, which releases every savepoint. A real
+		COMMIT here would persist this class's fixtures to the site, so the
+		rebuild stand-in does what a COMMIT does to our savepoint: releases it.
+		balance_flags then loses its savepoint the same way and raises; the
+		rollback must not raise, and the next farm in the same call still gets
+		its sheet."""
+
+		def release():
+			try:
+				frappe.db.sql("RELEASE SAVEPOINT irr_balance_check")
+			except Exception:
+				pass  # no savepoint open: a COMMIT would release nothing either
+
+		def flags_fail(*_a, **_k):
+			release()
+			raise RuntimeError("balance broke after a commit")
+
+		self.approve_all()
+		with patch.object(RS, "_ensure_balance", side_effect=lambda *_a: release()), \
+		     patch.object(RS, "balance_flags", side_effect=flags_fail), \
+		     patch.object(RS, "_sheet_farms", return_value=[FARM, EMPTY_FARM]):
+			out = RS.generate(date=MONDAY)
+		self.assertEqual([o["farm"] for o in out], [FARM, EMPTY_FARM])
+		self.assertTrue([r for r in self.sheet().runs if r.status == "Planned"])
+		self.assertIn("no shifts set up", self.sheet(EMPTY_FARM).summary)
+
+	def test_a_rebuild_failure_does_not_stop_the_sheet(self):
+		self.approve_all()
+		with patch.object(RS, "_ensure_balance", side_effect=RuntimeError("rebuild broke")):
+			RS.generate(FARM, MONDAY)
+		self.assertTrue([r for r in self.sheet().runs if r.status == "Planned"])
+
+	def test_cycles_after_todays_window_say_it_has_passed(self):
+		self.approve_all()
+		with patch("frappe.utils.now_datetime", return_value=D(2026, 12, 7, 17)):
+			RS.generate(FARM, MONDAY)
+		runs = [r for r in self.sheet().runs if r.section == self.section]
+		self.assertTrue(runs)
+		for r in runs:
+			self.assertEqual(r.status, "Not placed")
+			self.assertIn("today's run window has already passed", r.reason)
+			self.assertNotIn("full", r.reason)
