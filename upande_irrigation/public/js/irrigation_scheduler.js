@@ -6,7 +6,7 @@
 
 frappe.ui.form.on('Irrigation Scheduler', {
     refresh(frm) {
-        ['week_starts_on', 'plan_for', 'run_day_of_week', 'skip_existing', 'commit_on_partial_failure',
+        ['week_starts_on', 'plan_for', 'skip_existing', 'commit_on_partial_failure',
          'max_errors_before_abort', 'last_run_status', 'last_run_at', 'last_run_summary', 'total_runs']
             .forEach((f) => frm.set_df_property(f, 'hidden', 1));
         frm.set_df_property('run_hour', 'description', __('Hour of the day (0–23) the morning run sheet is generated.'));

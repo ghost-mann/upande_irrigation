@@ -1,0 +1,92 @@
+"""Weekly scheduling: Saturday draft at the run hour, hourly refresh while the
+weather is short, quiet from Monday's run hour."""
+
+import datetime
+from unittest.mock import patch
+
+import frappe
+from frappe.tests.utils import FrappeTestCase
+
+from upande_irrigation.api import weekplan as WP
+from upande_irrigation.scheduled import daily
+from upande_irrigation.tests.helpers import NoCommit
+
+D = datetime.datetime
+WEEK = "2026-12-07"
+SECTION = "_TWS_SECTION"
+
+
+class TestWeeklySchedule(NoCommit, FrappeTestCase):
+	def setUp(self):
+		frappe.db.savepoint("tws")
+		frappe.cache.delete_value(daily.WEEKLY_GUARD_KEY)
+		for k, v in (("enabled", 1), ("auto_run_enabled", 1), ("run_hour", 5), ("run_day_of_week", "Saturday")):
+			frappe.db.set_single_value("Irrigation Scheduler", k, v)
+		frappe.clear_document_cache("Irrigation Scheduler", "Irrigation Scheduler")
+		frappe.db.set_single_value("Irrigation Settings", "min_weather_days", 7)
+		frappe.clear_document_cache("Irrigation Settings", "Irrigation Settings")
+		self.calls = []
+		self._gen = patch.object(WP, "generate", side_effect=lambda *a, **k: self.calls.append((a, k)) or [])
+		self._gen.start()
+
+	def tearDown(self):
+		self._gen.stop()
+		frappe.cache.delete_value(daily.WEEKLY_GUARD_KEY)
+		frappe.db.rollback(save_point="tws")
+		frappe.clear_document_cache("Irrigation Scheduler", "Irrigation Scheduler")
+
+	def draft(self, weather_days, edited=0, status="Draft", section=SECTION):
+		doc = frappe.new_doc("Irrigation Week Plan")
+		doc.update({"farm": "_Test WS Farm", "section": section, "week_start": WEEK, "status": status,
+		            "weather_days": weather_days})
+		doc.flags.ignore_mandatory = doc.flags.ignore_links = doc.flags.ignore_validate = True
+		doc.insert(ignore_permissions=True)
+		if edited:
+			doc.append("rows", {"shift": "x", "edited": 1})
+			doc.flags.ignore_mandatory = doc.flags.ignore_links = doc.flags.ignore_validate = True
+			doc.save(ignore_permissions=True)
+		return doc.name
+
+	def test_saturday_after_run_hour_generates(self):
+		self.assertEqual(daily.maybe_weekly(D(2026, 12, 5, 6)), "generated")
+		self.assertEqual(self.calls[0][1].get("week_start") or self.calls[0][0][1], WEEK)
+
+	def test_before_run_hour_is_idle(self):
+		self.assertEqual(daily.maybe_weekly(D(2026, 12, 5, 4)), "idle")
+		self.assertEqual(self.calls, [])
+
+	def test_sunday_refreshes_short_weather_draft(self):
+		daily.maybe_weekly(D(2026, 12, 5, 6))
+		self.draft(6)
+		self.calls.clear()
+		self.assertEqual(daily.maybe_weekly(D(2026, 12, 6, 9)), "refreshed")
+		self.assertEqual(len(self.calls), 1)
+
+	def test_refresh_skips_complete_edited_and_approved(self):
+		daily.maybe_weekly(D(2026, 12, 5, 6))
+		self.draft(7, section="_TWS_A")
+		self.draft(5, edited=1, section="_TWS_B")
+		self.draft(5, status="Approved", section="_TWS_C")
+		self.calls.clear()
+		self.assertEqual(daily.maybe_weekly(D(2026, 12, 6, 9)), "idle")
+
+	def test_monday_after_sheet_is_idle(self):
+		daily.maybe_weekly(D(2026, 12, 5, 6))
+		self.draft(3)
+		self.calls.clear()
+		self.assertEqual(daily.maybe_weekly(D(2026, 12, 7, 5)), "idle")
+		self.assertEqual(self.calls, [])
+
+	def test_disabled_scheduler_is_idle(self):
+		frappe.db.set_single_value("Irrigation Scheduler", "enabled", 0)
+		frappe.clear_document_cache("Irrigation Scheduler", "Irrigation Scheduler")
+		self.assertEqual(daily.maybe_weekly(D(2026, 12, 5, 6)), "idle")
+		self.assertEqual(self.calls, [])
+
+	def test_failure_does_not_set_guard(self):
+		self._gen.stop()
+		with patch.object(WP, "generate", side_effect=RuntimeError("boom")), patch.object(frappe, "log_error") as le:
+			self.assertEqual(daily.maybe_weekly(D(2026, 12, 5, 6)), "idle")
+		self.assertTrue(le.called)
+		self._gen.start()
+		self.assertEqual(daily.maybe_weekly(D(2026, 12, 5, 7)), "generated")
