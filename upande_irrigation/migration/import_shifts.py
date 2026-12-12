@@ -5,7 +5,8 @@ Run on live only with the owner's go-ahead:
 
 The default is a dry run: all the work is done, the report is built, then everything
 is rolled back. A live run refuses outright if any row would be excluded for a missing
-warehouse, so the site never ends up half imported.
+warehouse, or if a shift's block sits under another section (a dry run lists those in
+the report's "mixed_sections"), so the site never ends up half imported.
 """
 
 import collections
@@ -54,15 +55,19 @@ def _resolve(rows):
 	return usable, excluded
 
 
-def _refuse_mixed_sections(rows):
-	"""A shift's blocks must sit under the section its name says, not another one."""
+def _refuse_mixed_sections(rows, dry_run=False):
+	"""A shift's blocks must sit under the section its name says, not another one.
+
+	A live run refuses. A dry run returns the problems for the report, so one dry
+	run shows every defect the owner has to settle, not only the first kind."""
 	problems = []
 	for r in rows:
 		parent = frappe.db.get_value("Warehouse", r["block"], "parent_warehouse")
 		if parent and "_SECTION" in parent and parent != r["section"]:
 			problems.append(f"{r['shift']}: block {r['block']} is under {parent}, not {r['section']}")
-	if problems:
+	if problems and not dry_run:
 		frappe.throw("Mixed sections in shift mapping:\n" + "\n".join(problems), frappe.ValidationError)
+	return problems
 
 
 def _ensure_stages(sections):
@@ -95,7 +100,7 @@ def run(dry_run=True, rows=None):
 			"Refusing a live import: rows excluded for missing warehouses:\n"
 			+ "\n".join(f"{e['shift']} / {e['block']}: {e['reason']}" for e in excluded)
 		)
-	_refuse_mixed_sections(usable)
+	mixed = _refuse_mixed_sections(usable, dry_run=dry_run)
 
 	for r in usable:
 		rate, coverage = RATES.get(_prefix(r["shift"]), (r.get("application_rate_mm_hr") or 0, r.get("irrigation_coverage") or 0))
@@ -120,6 +125,7 @@ def run(dry_run=True, rows=None):
 		"rows": result["loaded"],
 		"excluded": excluded + groups + result["excluded"],
 		"notes": result["notes"],
+		"mixed_sections": mixed,
 		"stages_created": stages,
 		"settings": {"enabled": 1, "auto_run_enabled": 1, "run_day_of_week": RUN_DAY},
 		"dry_run": bool(dry_run),

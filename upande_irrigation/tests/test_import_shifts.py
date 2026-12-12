@@ -71,9 +71,17 @@ class TestImportShifts(NoCommit, FrappeTestCase):
 	def test_import_refuses_mixed_sections(self):
 		rows = [_row("70HA - SHIFT 1", self.b70a), _row("70HA - SHIFT 1", self.b56)]
 		with self.assertRaises(frappe.ValidationError) as ctx:
-			import_shifts.run(dry_run=True, rows=rows)
+			import_shifts.run(dry_run=False, rows=rows)
 		self.assertIn("70HA - SHIFT 1", str(ctx.exception))
 		self.assertIn(self.b56, str(ctx.exception))
+
+	def test_dry_run_reports_mixed_sections_instead_of_throwing(self):
+		rows = self._mapping() + [_row("70HA - SHIFT 1", self.b56)]
+		report = import_shifts.run(dry_run=True, rows=rows)
+		(problem,) = report["mixed_sections"]
+		self.assertIn("70HA - SHIFT 1", problem)
+		self.assertIn(self.b56, problem)
+		self.assertEqual(import_shifts.run(dry_run=True, rows=self._mapping())["mixed_sections"], [])
 
 	def test_stage_created_once(self):
 		import_shifts.run(dry_run=False, rows=self._mapping())
