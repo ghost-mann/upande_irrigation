@@ -257,14 +257,6 @@
  },
  {
   "shift": "65HA - SHIFT 7",
-  "block": "DAIRY BLK 7 - KL",
-  "farm": "Lokitela",
-  "is_active": 1,
-  "application_rate_mm_hr": 0,
-  "irrigation_coverage": 0
- },
- {
-  "shift": "65HA - SHIFT 7",
   "block": "DAIRY BLK 4 - KL",
   "farm": "Lokitela",
   "is_active": 1,
