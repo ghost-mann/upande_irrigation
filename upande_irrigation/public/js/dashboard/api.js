@@ -57,10 +57,30 @@ function parseServerMessages(payload) {
 		.filter(Boolean);
 }
 
-/* A 403 behind an open tab means the session expired. Sending the operator to
- * login beats rendering a permission error they can't action. */
-function bounceIfLoggedOut(status) {
+/* The logged-in user from Frappe's user_id cookie ("" when absent). Frappe
+ * clears the cookie when a session expires, so it is current, unlike the page's
+ * boot data (frappe.session.user), which keeps the user the page loaded with. */
+export function cookieUser(cookie) {
+	const m = String(cookie || "").match(/(?:^|;\s*)user_id=([^;]*)/);
+	if (!m) return "";
+	try {
+		return decodeURIComponent(m[1]);
+	} catch (e) {
+		return m[1];
+	}
+}
+
+/* A 403 means "log in again" only when the session is really gone: the server
+ * flagged it expired, or the user is Guest / unknown. A logged-in user's 403 is
+ * a permission error and is shown, not turned into a login redirect. */
+export function shouldBounce(status, { user, sessionExpired } = {}) {
 	if (status !== 403) return false;
+	return !!sessionExpired || !user || user === "Guest";
+}
+
+function bounceIfLoggedOut(status, payload) {
+	const user = typeof document !== "undefined" ? cookieUser(document.cookie) : "";
+	if (!shouldBounce(status, { user, sessionExpired: payload && payload.session_expired })) return false;
 	const target = encodeURIComponent(location.pathname + location.hash);
 	location.href = `/login?redirect-to=${target}`;
 	return true;
@@ -75,7 +95,7 @@ async function unwrap(response) {
 	}
 
 	if (!response.ok) {
-		if (bounceIfLoggedOut(response.status)) {
+		if (bounceIfLoggedOut(response.status, payload)) {
 			throw new ApiError("Session expired — redirecting to login.", {
 				status: response.status,
 			});
