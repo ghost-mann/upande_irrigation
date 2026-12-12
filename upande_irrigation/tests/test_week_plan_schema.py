@@ -23,6 +23,9 @@ class TestWeekPlanSchema(NoCommit, FrappeTestCase):
 		make_farm(FARM)
 		cls.section = make_warehouse("_TWP_SECTION", is_group=1, farm=FARM)
 
+	def setUp(self):
+		frappe.db.delete("Irrigation Shift Block", {"shift": ["like", "\\_TWP - SHIFT %"]})
+
 	def test_section_fields_are_warehouse_links(self):
 		for dt in ("Irrigation Shift Block", "Irrigation Run", "Irrigation Scheduler Run Shift", "Irrigation Week Plan"):
 			f = frappe.get_meta(dt).get_field("section")
@@ -51,6 +54,6 @@ class TestWeekPlanSchema(NoCommit, FrappeTestCase):
 	def test_shifts_of_section_orders_by_number(self):
 		_add_row("_TWP - SHIFT 10", section=self.section)
 		_add_row("_TWP - SHIFT 2", section=None)
-		got = [s for s in shifts.shifts_of_section(self.section) if s != "_TWP - SHIFT 1"]
+		got = shifts.shifts_of_section(self.section)
 		self.assertEqual(got, ["_TWP - SHIFT 2", "_TWP - SHIFT 10"])
 		self.assertEqual(shifts.section_of("_TWP - SHIFT 2"), self.section)

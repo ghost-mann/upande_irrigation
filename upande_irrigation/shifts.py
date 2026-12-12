@@ -91,10 +91,16 @@ def shifts_of_section(section, active_only=True):
 
 	A shift belongs to a section by its rows' `section` or, when blank, by name prefix.
 	"""
-	names = set()
+	names, by_prefix = set(), {}
 	for r in _rows():
 		if not r.shift or (active_only and not r.is_active):
 			continue
-		if (r.get("section") or section_for_prefix(_prefix_of(r.shift))) == section:
+		row_section = r.get("section")
+		if not row_section:
+			prefix = _prefix_of(r.shift)
+			if prefix not in by_prefix:
+				by_prefix[prefix] = section_for_prefix(prefix)
+			row_section = by_prefix[prefix]
+		if row_section == section:
 			names.add(r.shift)
 	return sorted(names, key=lambda s: (_shift_number(s), s))

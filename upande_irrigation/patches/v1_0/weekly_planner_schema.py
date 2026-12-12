@@ -37,4 +37,7 @@ def execute():
 		for (name,) in bad:
 			frappe.db.set_value("Irrigation Run", name, "section", None, update_modified=False)
 			cleaned += 1
-	print(f"weekly_planner_schema: {filled} shift rows given a section, {cleaned} run sections cleared")
+	frappe.logger("upande_irrigation").info(
+		f"weekly_planner_schema: {filled} shift rows given a section, {cleaned} run sections cleared"
+	)
+	return {"filled": filled, "cleaned": cleaned}
