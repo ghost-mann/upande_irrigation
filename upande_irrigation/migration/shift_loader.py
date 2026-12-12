@@ -113,7 +113,7 @@ def _exclude_group_warehouses(rows):
 	return loadable, excluded
 
 
-def load_mapping(rows, strict=True):
+def load_mapping(rows, strict=True, commit=True):
 	"""Replace shift_blocks with these rows. Returns {"loaded", "defects", "excluded", "notes"}.
 
 	Group-warehouse rows are excluded (with a reason, in the returned "excluded"
@@ -135,12 +135,14 @@ def load_mapping(rows, strict=True):
 			"shift": r["shift"],
 			"block": r["block"],
 			"farm": r.get("farm"),
+			"section": r.get("section"),
 			"is_active": 1 if r.get("is_active") else 0,
 			"application_rate_mm_hr": r.get("application_rate_mm_hr") or 0,
 			"irrigation_coverage": r.get("irrigation_coverage") or 0,
 		})
 	sched.save(ignore_permissions=True)
-	frappe.db.commit()
+	if commit:
+		frappe.db.commit()
 	return {
 		"loaded": len(loadable),
 		"defects": defects,
