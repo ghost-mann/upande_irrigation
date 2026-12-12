@@ -154,7 +154,7 @@
    "width": null
   },
   {
-   "description": "The farm whose reservoir this fills \u2014 needed to reconcile intake against the sections' meters",
+   "description": "The farm whose reservoir this fills — needed to reconcile intake against the sections' meters",
    "fieldname": "farm",
    "fieldtype": "Link",
    "in_standard_filter": 1,
@@ -831,7 +831,7 @@
  "make_attachments_public": 0,
  "max_attachments": 0,
  "migration_hash": "9d4e1fc30cc51dacfe300058d755c2ca",
- "modified": "2026-10-08 06:00:00.000000",
+ "modified": "2026-12-12 16:33:52.926439",
  "module": "Upande Irrigation",
  "name": "Reservoir Pumping Record",
  "naming_rule": "Expression (old style)",
@@ -857,6 +857,38 @@
    "share": 1,
    "submit": 1,
    "write": 1
+  },
+  {
+   "role": "Agriculture Manager",
+   "permlevel": 0,
+   "read": 1,
+   "write": 1,
+   "create": 1,
+   "delete": 0,
+   "submit": 1,
+   "cancel": 1,
+   "amend": 0,
+   "email": 1,
+   "print": 1,
+   "report": 1,
+   "export": 1,
+   "share": 0
+  },
+  {
+   "role": "Irrigation User",
+   "permlevel": 0,
+   "read": 1,
+   "write": 1,
+   "create": 1,
+   "delete": 0,
+   "submit": 0,
+   "cancel": 0,
+   "amend": 0,
+   "email": 1,
+   "print": 1,
+   "report": 1,
+   "export": 1,
+   "share": 0
   }
  ],
  "protect_attached_files": 0,

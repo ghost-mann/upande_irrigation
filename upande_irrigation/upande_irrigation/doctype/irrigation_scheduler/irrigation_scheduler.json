@@ -1408,7 +1408,7 @@
  "make_attachments_public": 0,
  "max_attachments": 0,
  "migration_hash": "9d4e1fc30cc51dacfe300058d755c2ca",
- "modified": "2026-07-30 09:44:25.043432",
+ "modified": "2026-12-12 16:33:52.926439",
  "module": "Upande Irrigation",
  "name": "Irrigation Scheduler",
  "naming_rule": "",
@@ -1434,6 +1434,28 @@
    "share": 1,
    "submit": 0,
    "write": 1
+  },
+  {
+   "role": "Agriculture Manager",
+   "permlevel": 0,
+   "read": 1,
+   "write": 1,
+   "submit": 0,
+   "cancel": 0,
+   "email": 1,
+   "print": 1,
+   "share": 0
+  },
+  {
+   "role": "Irrigation User",
+   "permlevel": 0,
+   "read": 1,
+   "write": 0,
+   "submit": 0,
+   "cancel": 0,
+   "email": 1,
+   "print": 1,
+   "share": 0
   }
  ],
  "protect_attached_files": 0,

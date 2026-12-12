@@ -194,6 +194,9 @@ def _totals(plan, settings):
 	return windows
 
 
+PASSED_REASON = "this week has already passed"
+
+
 def _relay(plan, settings, windows=None):
 	"""Lay the preview from today on; cycles that started before today stay."""
 	week_start = frappe.utils.getdate(plan.week_start)
@@ -212,8 +215,14 @@ def _relay(plan, settings, windows=None):
 			todo.append({"shift": r.shift, "cycles": left, "hours_per_cycle": float(r.hours_per_cycle)})
 	busy = [(frappe.utils.get_datetime(c.planned_start), frappe.utils.get_datetime(c.planned_end), c.lane)
 	        for c in kept if c.planned_end and c.lane]
-	placed = W.place(todo, [w for w in windows if w[1] > cut], plan.lanes or 1, settings["cycle_rest_hours"],
+	open_windows = [w for w in windows if w[1] > cut]
+	placed = W.place(todo, open_windows, plan.lanes or 1, settings["cycle_rest_hours"],
 	                 busy=busy, not_before=cut)
+	if not open_windows:
+		# nothing is left of the week: say that, not "run windows full"
+		for c in placed:
+			if c.get("status") == W.NOT_PLACED:
+				c["reason"] = PASSED_REASON
 	plan.set("cycles", [])
 	for c in kept:
 		plan.append("cycles", c.as_dict())

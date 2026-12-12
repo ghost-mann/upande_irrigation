@@ -101,3 +101,27 @@ class TestWeekPlanSchema(NoCommit, FrappeTestCase):
 		moved.from_date = "2026-11-02"
 		with self.assertRaises(frappe.UniqueValidationError):
 			moved.save(ignore_permissions=True)
+
+
+class TestManagersReachSetup(FrappeTestCase):
+	"""Managers set shifts, pumps (shifts open at once) and reservoir pumping from Data
+	entry; operators read them and add reservoir pumping records."""
+
+	def rights(self, doctype, role):
+		got = set()
+		for p in frappe.get_meta(doctype).permissions:
+			if p.role == role and not p.permlevel:
+				got |= {k for k in ("read", "write", "create", "submit", "cancel") if p.get(k)}
+		return got
+
+	def test_role_rights(self):
+		expect = {
+			("Irrigation Scheduler", "Agriculture Manager"): {"read", "write"},
+			("Irrigation Scheduler", "Irrigation User"): {"read"},
+			("Irrigation Pump Profile", "Agriculture Manager"): {"read", "write", "create"},
+			("Irrigation Pump Profile", "Irrigation User"): {"read"},
+			("Reservoir Pumping Record", "Agriculture Manager"): {"read", "write", "create", "submit", "cancel"},
+			("Reservoir Pumping Record", "Irrigation User"): {"read", "write", "create"},
+		}
+		for (doctype, role), rights in expect.items():
+			self.assertEqual(self.rights(doctype, role), rights, f"{doctype} / {role}")

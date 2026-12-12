@@ -226,7 +226,7 @@ ${pagehead(
 		${p.weather_note ? `<span><span class="sev mo">${esc(p.weather_note)}</span></span>` : ""}
 	</div>
 	<div data-cap>${this.capacity(tot.hours, p)}</div>
-	<div class="tablewrap scroll"><table class="table">
+	<div class="tablewrap" data-nopage><table class="table">
 		<thead><tr><th>Shift</th><th class="num">mm/h</th><th class="num">Coverage</th><th class="num">Computed h</th><th class="num"><b>Hours</b></th><th class="num"><b>Cycles</b></th><th class="num"><b>h/cycle</b></th><th>Flag</th></tr></thead>
 		<tbody>${
 			rows

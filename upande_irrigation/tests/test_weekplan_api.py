@@ -249,6 +249,14 @@ class TestWeekPlanApi(NoCommit, FrappeTestCase):
 		for role in ("System Manager", "Agriculture Manager"):
 			self.assertEqual(perms[role].write, 1)
 
+	def test_a_week_already_over_says_so_not_windows_full(self):
+		# Drafting a past week: nothing can be laid, but the windows are not "full".
+		with patch.object(WP, "_today", return_value=datetime.date(2026, 12, 20)):
+			WP.generate(FARM, WEEK)
+		unplaced = [c for c in self.plan().cycles if c.status == "Not placed"]
+		self.assertTrue(unplaced)
+		self.assertEqual({c.reason for c in unplaced}, {"this week has already passed"})
+
 	def test_mid_week_edit_keeps_past_preview(self):
 		WP.generate(FARM, WEEK)
 		WP.approve(self.plan().name)
