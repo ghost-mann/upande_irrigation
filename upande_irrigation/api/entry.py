@@ -42,12 +42,14 @@ MAX_MISSING_SPAN = 366  # days
 
 
 def _t(doctype, date_field=None, farm_field="farm", filters=(), columns=(), form=(), child=None, read_only=False,
-       append_only=False, actions=()):
+       append_only=False, actions=(), edit_rows_only=False):
 	"""append_only: records can be added here, never edited (`save` refuses a `name`).
-	actions: what `act` may run on the tab's records."""
+	actions: what `act` may run on the tab's records.
+	edit_rows_only: the child rows can be edited but not added or removed here; a
+	row the client leaves out is kept (the generator owns which rows exist)."""
 	return {"doctype": doctype, "date_field": date_field, "farm_field": farm_field, "filters": list(filters),
 	        "columns": list(columns), "form": list(form), "child": child, "read_only": read_only,
-	        "append_only": append_only, "actions": list(actions)}
+	        "append_only": append_only, "actions": list(actions), "edit_rows_only": edit_rows_only}
 
 
 TYPES = {
@@ -77,7 +79,7 @@ TYPES = {
 	"run_sheets": _t(
 		"Irrigation Run Sheet", "date", filters=["status"],
 		columns=["date", "farm", "status", "generated_at", "summary"],
-		form=["farm", "date", "status", "notes"], child="runs"),
+		form=["farm", "date", "status", "notes"], child="runs", edit_rows_only=True),
 	"expected_rain": _t("Irrigation Settings", child="rain_expected",
 	                    columns=["farm", *MONTHS], form=["farm", *MONTHS]),
 	"reservoir": _t(
@@ -232,7 +234,7 @@ def types():
 			"child_fields": _describe(child, [df.fieldname for df in child.fields if df.fieldtype not in _NO_DATA])
 			if child else [],
 			"child_source": CHILD_SOURCE.get(tab, (None,))[0],
-			"append_only": cfg["append_only"], "actions": cfg["actions"],
+			"append_only": cfg["append_only"], "actions": cfg["actions"], "edit_rows_only": cfg["edit_rows_only"],
 			**_perms(cfg),
 		})
 	return out
@@ -288,6 +290,7 @@ def save(tab: str, doc):
 	values = {k: doc[k] for k in cfg["form"] if k in doc}
 	if name:
 		record = frappe.get_doc(cfg["doctype"], name)
+		_refuse_stale(record, doc.get("modified"))
 		record.update(values)
 	else:
 		forced = {k: v() if callable(v) else v for k, v in ON_INSERT.get(tab, {}).items()}
@@ -297,7 +300,7 @@ def save(tab: str, doc):
 		rows = doc.get(cfg["child"]) or []
 		if not isinstance(rows, list):
 			frappe.throw(_("Expected a list of rows."), frappe.ValidationError)
-		_replace_rows(record, cfg["child"], child, rows, CHILD_SOURCE.get(tab))
+		_replace_rows(record, cfg["child"], child, rows, CHILD_SOURCE.get(tab), edit_only=cfg["edit_rows_only"])
 	if record.is_new():
 		record.insert()
 	else:
@@ -422,10 +425,28 @@ def _missing_days(farm, from_date, to_date):
 	return [str(d) for d in days if d not in have]
 
 
-def _replace_rows(record, fieldname, child_meta, rows, source=None):
+def _refuse_stale(record, loaded):
+	"""The client sends the `modified` it loaded. If the record changed since (the
+	morning generator re-wrote a run sheet, another user saved), saving the old copy
+	would overwrite that: refuse instead."""
+	if loaded in (None, ""):
+		return
+	try:
+		same = frappe.utils.get_datetime(cstr(loaded)) == frappe.utils.get_datetime(record.modified)
+	except Exception:
+		same = False
+	if not same:
+		frappe.throw(_("{0} was changed by someone else after you opened it. Reload it and make your change again.")
+		             .format(record.name), frappe.TimestampMismatchError, title=_("Changed since you opened it"))
+
+
+def _replace_rows(record, fieldname, child_meta, rows, source=None, edit_only=False):
 	"""Make `record`'s table exactly `rows`: a row with a known `name` keeps its stored
 	values and takes only the editable fields sent; a row without one is added; rows
 	not sent are removed.
+
+	With `edit_only`: a row without a known `name` is refused and rows not sent are
+	kept, so a stale copy can never drop rows it did not know about.
 
 	With `source` = (field, manual value): new rows are marked manual whatever the
 	client says; a stored row with another source (a device's) is kept as it is —
@@ -443,6 +464,8 @@ def _replace_rows(record, fieldname, child_meta, rows, source=None):
 			continue
 		values = {k: raw[k] for k in allowed if k in raw}
 		row = existing.pop(_name(raw.get("name")), None)  # pop: a name sent twice is added, not shared
+		if edit_only and not row:
+			frappe.throw(_("Rows cannot be added here; only the rows already on {0} can be edited.").format(record.name))
 		if row and locked(row):
 			changed = [k for k, v in values.items()
 			           if cast(child_meta.get_field(k).fieldtype, v) != cast(child_meta.get_field(k).fieldtype, row.get(k))]
@@ -456,7 +479,10 @@ def _replace_rows(record, fieldname, child_meta, rows, source=None):
 		elif src_field:
 			values[src_field] = manual
 		keep.append(row or values)
-	keep += [r for r in existing.values() if locked(r)]  # device rows are never dropped here
+	keep += [r for r in existing.values() if edit_only or locked(r)]  # never dropped here
+	if edit_only:  # same rows as stored: keep their stored order too
+		order = {r.name: i for i, r in enumerate(record.get(fieldname) or [])}
+		keep.sort(key=lambda r: order.get(r.name, len(order)))
 	record.set(fieldname, [])
 	for i, row in enumerate(keep, 1):
 		record.append(fieldname, row).idx = i

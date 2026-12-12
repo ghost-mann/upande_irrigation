@@ -8,6 +8,8 @@ import {
 	isLockedRow,
 	cellText,
 	panelMode,
+	rowControls,
+	staleGuard,
 } from "../../public/js/dashboard/entry.js";
 
 const WEATHER = { tab: "weather", date_field: "date", farm_field: "farm" };
@@ -131,4 +133,17 @@ test("panelMode decides what the panel lets the user do", () => {
 	assert.deepEqual(panelMode(valves, null), { editable: true, submit: false, cancel: false });
 	assert.deepEqual(panelMode(valves, { name: "V", docstatus: 0 }), { editable: false, submit: false, cancel: false });
 	assert.deepEqual(panelMode({ ...tab, read_only: true }, { name: "S" }), { editable: false, submit: false, cancel: false });
+});
+
+test("rowControls: an edit-rows-only tab (run sheets) neither adds nor removes rows", () => {
+	assert.deepEqual(rowControls({ edit_rows_only: true }, true), { add: false, remove: false });
+	assert.deepEqual(rowControls({ edit_rows_only: false }, true), { add: true, remove: true });
+	assert.deepEqual(rowControls({}, false), { add: false, remove: false });
+});
+
+test("staleGuard sends the loaded modified for a saved record, not for a new one or a Single's row", () => {
+	assert.deepEqual(staleGuard({ single: false }, { name: "WR-1", modified: "2026-12-12 10:00:00.123456" }), { modified: "2026-12-12 10:00:00.123456" });
+	assert.deepEqual(staleGuard({ single: false }, null), {});
+	assert.deepEqual(staleGuard({ single: false }, { name: "" }), {});
+	assert.deepEqual(staleGuard({ single: true }, { name: "row1", modified: "x" }), {});
 });

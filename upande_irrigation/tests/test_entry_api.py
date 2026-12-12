@@ -172,6 +172,38 @@ class TestEntryApi(NoCommit, FrappeTestCase):
 		self.assertEqual(len(sched.shift_blocks), n)
 		self.assertEqual(next(r for r in sched.shift_blocks if r.name == saved["name"]).is_active, 0)
 
+	def test_a_stale_save_is_refused(self):
+		w = _weather(FARM, "2026-06-01")
+		loaded = str(w.modified)
+		saved = E.save("weather", {"name": w.name, "rainfall_mm": 3, "modified": loaded})
+		self.assertNotEqual(str(saved["modified"]), loaded)
+		# someone else saved since this copy was loaded
+		with self.assertRaises(frappe.TimestampMismatchError):
+			E.save("weather", {"name": w.name, "rainfall_mm": 9, "modified": loaded})
+		self.assertEqual(frappe.db.get_value("Weather Reading", w.name, "rainfall_mm"), 3)
+		E.save("weather", {"name": w.name, "rainfall_mm": 4, "modified": str(saved["modified"])})
+
+	def test_run_sheet_rows_are_edited_never_added_or_dropped(self):
+		self.assertTrue(E.TYPES["run_sheets"]["edit_rows_only"])
+		self.assertTrue(next(t for t in E.types() if t["tab"] == "run_sheets")["edit_rows_only"])
+		sheet = frappe.get_doc({"doctype": "Irrigation Run Sheet", "farm": FARM, "date": "2026-06-02", "status": "Issued",
+		                        "runs": [{"shift": "_TE - SHIFT 1", "status": "Planned", "planned_hours": 2},
+		                                 {"shift": "_TE - SHIFT 2", "status": "Planned", "planned_hours": 3}]}
+		                       ).insert(ignore_permissions=True)
+		one, two = sheet.runs
+		# a stale copy that knows only SHIFT 1: SHIFT 2 is kept, not deleted
+		E.save("run_sheets", {"name": sheet.name, "modified": str(sheet.modified),
+		                      "runs": [{"name": two.name}, {"name": one.name, "status": "Done", "actual_hours": 2}]})
+		self.assertEqual([r.name for r in frappe.get_doc("Irrigation Run Sheet", sheet.name).runs], [one.name, two.name])
+		E.save("run_sheets", {"name": sheet.name, "runs": [{"name": one.name, "status": "Done", "actual_hours": 2}]})
+		got = {r.name: r for r in frappe.get_doc("Irrigation Run Sheet", sheet.name).runs}
+		self.assertEqual(set(got), {one.name, two.name})
+		self.assertEqual((got[one.name].status, got[one.name].actual_hours), ("Done", 2))
+		self.assertEqual(got[two.name].status, "Planned")
+		with self.assertRaises(frappe.ValidationError):
+			E.save("run_sheets", {"name": sheet.name, "runs": [{"shift": "_TE - SHIFT 9", "status": "Planned"}]})
+		self.assertEqual(frappe.db.count("Irrigation Run", {"parent": sheet.name}), 2)
+
 	def test_expected_rain_rows_live_on_settings(self):
 		saved = E.save("expected_rain", {"farm": FARM, "jan": 40, "feb": 30})
 		rows = E.list_rows("expected_rain", farm=FARM)["rows"]

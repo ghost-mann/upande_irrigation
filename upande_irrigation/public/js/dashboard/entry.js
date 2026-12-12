@@ -122,3 +122,18 @@ export function panelMode(tab, doc) {
 		cancel: ds === 1 && !!tab.can_cancel && acts.includes("cancel"),
 	};
 }
+
+/* Which child-row controls the panel shows. An edit_rows_only tab (run sheets:
+ * the generator owns which rows exist) edits rows in place, never adds or
+ * removes them — the server refuses both (api/entry.py _replace_rows). */
+export function rowControls(tab, editable) {
+	const free = !!editable && !(tab && tab.edit_rows_only);
+	return { add: free, remove: free };
+}
+
+/* What save() sends so the server can refuse a stale copy: the `modified` the
+ * record was loaded with. Not for a new record, nor a Single's table row. */
+export function staleGuard(tab, doc) {
+	if (!doc || !doc.name || (tab && tab.single) || !doc.modified) return {};
+	return { modified: doc.modified };
+}

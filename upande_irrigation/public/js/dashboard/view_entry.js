@@ -25,7 +25,7 @@ import { pagehead, statusStrip, icon } from "./shell.js";
 /* Pure helpers live in their own module so node --test can load them. Carry
  * the page's ?v= token so a deploy is not served a stale copy (see shell.js). */
 const V = new URL(import.meta.url).search;
-const { filterQuery, collectForm, formValue, inputValue, isLockedRow, cellText, panelMode } = await import(
+const { filterQuery, collectForm, formValue, inputValue, isLockedRow, cellText, panelMode, rowControls, staleGuard } = await import(
 	`./entry.js${V}`
 );
 
@@ -487,7 +487,7 @@ ${pagehead(label, "Data entry", "", `<span class="list__meta" data-e="count"></s
 	<tbody>${this.childRows.map((r, i) => this.childRowHtml(r, i, editable)).join("")}</tbody>
 </table></div>
 ${this.childRows.length ? "" : '<div class="empty small" data-p="norows">No rows.</div>'}
-${editable ? `<button class="btn ghost small" type="button" data-p="addrow" style="margin-top:8px">+ Add row</button>` : ""}`;
+${rowControls(this.tab, editable).add ? `<button class="btn ghost small" type="button" data-p="addrow" style="margin-top:8px">+ Add row</button>` : ""}`;
 		},
 
 		childRowHtml(r, i, editable) {
@@ -500,7 +500,7 @@ ${editable ? `<button class="btn ghost small" type="button" data-p="addrow" styl
 				})
 				.join("");
 			const tail = editable
-				? `<td>${locked ? `<span class="list__meta" title="From ${esc(r[this.tab.child_source])}: kept as recorded">${esc(r[this.tab.child_source])}</span>` : `<button class="btn ghost small" type="button" data-rm aria-label="Remove row">×</button>`}</td>`
+				? `<td>${locked ? `<span class="list__meta" title="From ${esc(r[this.tab.child_source])}: kept as recorded">${esc(r[this.tab.child_source])}</span>` : rowControls(this.tab, editable).remove ? `<button class="btn ghost small" type="button" data-rm aria-label="Remove row">×</button>` : ""}</td>`
 				: "";
 			return `<tr data-row="${i}">${cells}${tail}</tr>`;
 		},
@@ -557,6 +557,7 @@ ${editable ? `<button class="btn ghost small" type="button" data-p="addrow" styl
 			const msgs = errors.map((e) => `${(t.form.find((f) => f.fieldname === e.fieldname) || {}).label || e.fieldname} ${e.message}`);
 			const doc = { ...values };
 			if (this.doc && this.doc.name) doc.name = this.doc.name;
+			Object.assign(doc, staleGuard(t, this.doc)); /* the server refuses a copy changed since it was loaded */
 			if (t.child && !t.single) {
 				const cols = this.childCols();
 				doc[t.child] = rows.map((r, n) => {
