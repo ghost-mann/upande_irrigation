@@ -86,6 +86,17 @@ class TestEntryApi(NoCommit, FrappeTestCase):
 		self.assertEqual(len(paged["rows"]), 1)
 		self.assertEqual(paged["total"], 2)
 
+	def test_a_stage_still_in_force_shows_in_a_later_period(self):
+		# A season stage is a setting: one that began before the period is still the
+		# one in force, so it must be listed; one that starts after the period is not.
+		for day in ("2026-01-01", "2026-04-01"):
+			doc = frappe.get_doc({"doctype": "Irrigation Season Stage", "section": self.section,
+			                      "stage": "Maintenance", "from_date": day}).insert(ignore_permissions=True)
+			self.addCleanup(frappe.delete_doc, "Irrigation Season Stage", doc.name, force=True)
+		out = E.list_rows("stages", farm=FARM, from_date="2026-03-01", to_date="2026-03-10",
+		                  filters={"section": self.section})
+		self.assertEqual([str(r["from_date"]) for r in out["rows"]], ["2026-01-01"])
+
 	def test_datetime_date_field_compares_by_day(self):
 		pump = frappe.get_doc({"doctype": "Irrigation Pump Profile", "farm": FARM, "irrigation_section": self.section,
 		                       "pump_name": "_Entry Sec Pump", "water_meter_multiplier": 1,

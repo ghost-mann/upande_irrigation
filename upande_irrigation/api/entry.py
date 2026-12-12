@@ -42,15 +42,18 @@ MAX_MISSING_SPAN = 366  # days
 
 
 def _t(doctype, date_field=None, farm_field="farm", filters=(), columns=(), form=(), child=None, read_only=False,
-       append_only=False, actions=(), edit_rows_only=False, note=""):
+       append_only=False, actions=(), edit_rows_only=False, note="", in_force=False):
 	"""append_only: records can be added here, never edited (`save` refuses a `name`).
 	actions: what `act` may run on the tab's records.
 	edit_rows_only: the child rows can be edited but not added or removed here; a
 	row the client leaves out is kept (the generator owns which rows exist).
-	note: one line the panel shows above the form."""
+	note: one line the panel shows above the form.
+	in_force: the records are settings that take effect from their date (season stages):
+	the period keeps everything that started by its end, so the one in force stays listed."""
 	return {"doctype": doctype, "date_field": date_field, "farm_field": farm_field, "filters": list(filters),
 	        "columns": list(columns), "form": list(form), "child": child, "read_only": read_only,
-	        "append_only": append_only, "actions": list(actions), "edit_rows_only": edit_rows_only, "note": note}
+	        "append_only": append_only, "actions": list(actions), "edit_rows_only": edit_rows_only, "note": note,
+	        "in_force": in_force}
 
 
 TYPES = {
@@ -112,7 +115,7 @@ TYPES = {
 	"stages": _t(
 		"Irrigation Season Stage", "from_date", filters=["section", "stage"],
 		columns=["from_date", "section", "farm", "stage", "stage_pct", "notes"],
-		form=["section", "stage", "stage_pct", "from_date", "notes"]),
+		form=["section", "stage", "stage_pct", "from_date", "notes"], in_force=True),
 	"shifts": _t("Irrigation Scheduler", filters=["section", "block", "is_active"], child="shift_blocks",
 	             columns=_SHIFT_FIELDS, form=_SHIFT_FIELDS,
 	             note="Farm, section, active, rate and coverage apply to every block of this shift."),
@@ -392,7 +395,7 @@ def _date_conditions(cfg, meta, from_date, to_date):
 		return []
 	is_dt = (meta.get_field(fn) and meta.get_field(fn).fieldtype == "Datetime") or fn in ("creation", "modified")
 	conds = []
-	if from_date:
+	if from_date and not cfg.get("in_force"):
 		d = getdate(from_date)
 		conds.append([fn, ">=", f"{d} 00:00:00" if is_dt else d])
 	if to_date:
