@@ -27,7 +27,8 @@ def _weekly_window(now, day, hour):
 
 def maybe_weekly(now=None):
 	"""Saturday draft of next week's plans, then an hourly refresh of the Drafts whose
-	weather is still short, until Monday's run hour. Returns generated/refreshed/idle."""
+	weather is still short, until Monday's run hour. Returns generated/retry/refreshed/idle
+	(retry: some section failed, the guard stays unset so the next tick runs again)."""
 	previous_user = frappe.session.user
 	try:
 		cfg = frappe.get_cached_doc("Irrigation Scheduler")
@@ -44,8 +45,12 @@ def maybe_weekly(now=None):
 
 		frappe.set_user("Administrator")
 		if frappe.cache.get_value(WEEKLY_GUARD_KEY) != week_start:
-			weekplan.generate(week_start=week_start)
-			# Marked done only on success, so a failed run is retried next hour.
+			_plans, failed = weekplan.generate_week(week_start=week_start)
+			# generate_week logs and counts a section's error instead of raising, so
+			# the guard is set only when no section failed: otherwise the next hourly
+			# tick runs the whole week again (Approved plans are left alone).
+			if failed:
+				return "retry"
 			frappe.cache.set_value(WEEKLY_GUARD_KEY, week_start, expires_in_sec=7 * 86400)
 			return "generated"
 		minimum = frappe.utils.cint(frappe.db.get_single_value("Irrigation Settings", "min_weather_days") or 7)
@@ -57,8 +62,8 @@ def maybe_weekly(now=None):
 		done = 0
 		for farm in sorted(farms):
 			try:
-				weekplan.generate(farm=farm, week_start=week_start, force=False)
-				done += 1
+				_plans, failed = weekplan.generate_week(farm=farm, week_start=week_start, force=False)
+				done += 0 if failed else 1
 			except Exception:
 				frappe.log_error(title="Upande Irrigation — weekly plan failed")
 		return "refreshed" if done else "idle"

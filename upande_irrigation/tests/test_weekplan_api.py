@@ -113,6 +113,21 @@ class TestWeekPlanApi(NoCommit, FrappeTestCase):
 		reads = [c for c in got.call_args_list if c.args and c.args[0] == "Irrigation Scheduler"]
 		self.assertEqual(len(reads), 1)
 
+	def test_generate_week_counts_failed_sections(self):
+		out, failed = WP.generate_week(FARM, WEEK)
+		self.assertEqual(([o["section"] for o in out], failed), ([self.section], 0))
+		with patch.object(WP, "_generate_section", side_effect=RuntimeError("section broke")), \
+		     patch.object(frappe, "log_error"):
+			out, failed = WP.generate_week(FARM, WEEK)
+		self.assertEqual((out, failed), ([], 1))
+
+	def test_a_run_with_no_shift_rows_says_so(self):
+		empty = make_farm("_Test WP Empty Farm")
+		WP.generate(empty, WEEK)
+		run = frappe.get_last_doc("Irrigation Scheduler Run")
+		self.assertEqual((run.status, run.planners_failed, run.shifts_attempted), ("Success", 0, 0))
+		self.assertEqual(run.summary, f"Week plans for {WEEK}: no farm has active shift rows — nothing to plan")
+
 	def test_short_weather_gives_zero_with_note(self):
 		frappe.db.delete("Weather Reading", {"name": ["in", self.readings[:2]]})
 		WP.generate(FARM, WEEK)

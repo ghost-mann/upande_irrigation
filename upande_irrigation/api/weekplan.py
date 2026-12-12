@@ -234,6 +234,12 @@ def generate(farm=None, week_start=None, force=False):
 	"""Create or refresh every section's Draft for the week. `force` also resets the
 	manager's edited rows to the computed figures; an Approved plan is never touched."""
 	frappe.only_for(MANAGERS)
+	return generate_week(farm, week_start, force)[0]
+
+
+def generate_week(farm=None, week_start=None, force=False):
+	"""generate's work: (plans, failed sections). A section's error is logged and
+	counted, never raised, so callers that must retry read `failed`."""
 	week_start = _week_start(week_start)
 	force = frappe.utils.cint(force)
 	settings = _settings()
@@ -245,11 +251,12 @@ def generate(farm=None, week_start=None, force=False):
 	              "to_date": week_start + datetime.timedelta(days=6)})
 	out, errors, attempted, created, skipped, failed = [], [], 0, 0, 0, 0
 	farms = [farm] if farm else _shift_farms()
-	sections_seen = 0
+	sections_seen, no_section = 0, False
 	shift_rows = S.rows_once()  # one read of the Scheduler for the whole pass
 	for f in farms:
 		by_section, blank = _farm_sections(f, shift_rows)
 		if blank:
+			no_section = True
 			audit.append("shift_results", {"farm": f, "status": "Skipped",
 			                               "message": "shifts with no section (set Section on the shift rows) — no plan"})
 		for section, names in sorted(by_section.items()):
@@ -278,11 +285,21 @@ def generate(farm=None, week_start=None, force=False):
 	              "status": "Failed" if failed and not out else "Partial" if failed else "Success",
 	              "farms_processed": len(farms), "sections_processed": sections_seen, "shifts_attempted": attempted,
 	              "planners_created": created, "planners_skipped": skipped, "planners_failed": failed,
-	              "summary": f"Week plans for {week_start}: {created} drafted, {skipped} approved (kept), {failed} failed",
+	              "summary": _summary(week_start, sections_seen, no_section, created, skipped, failed),
 	              "error_summary": "\n".join(errors)})
 	audit.insert(ignore_permissions=True)
 	frappe.db.commit()
-	return out
+	return out, failed
+
+
+def _summary(week_start, sections_seen, no_section, created, skipped, failed):
+	"""The run's one line. A run that saw no section says why instead of "0 drafted"."""
+	head = f"Week plans for {week_start}: "
+	if not sections_seen:
+		if no_section:
+			return head + "active shift rows have no section (set Section on the shift rows) — nothing to plan"
+		return head + "no farm has active shift rows — nothing to plan"
+	return head + f"{created} drafted, {skipped} approved (kept), {failed} failed"
 
 
 def _generate_section(farm, section, shift_names, week_start, settings, force, shift_rows=None):

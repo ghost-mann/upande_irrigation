@@ -26,7 +26,8 @@ class TestWeeklySchedule(NoCommit, FrappeTestCase):
 		frappe.db.set_single_value("Irrigation Settings", "min_weather_days", 7)
 		frappe.clear_document_cache("Irrigation Settings", "Irrigation Settings")
 		self.calls = []
-		self._gen = patch.object(WP, "generate", side_effect=lambda *a, **k: self.calls.append((a, k)) or [])
+		self.failed = 0
+		self._gen = patch.object(WP, "generate_week", side_effect=lambda *a, **k: self.calls.append((a, k)) or ([], self.failed))
 		self._gen.start()
 
 	def tearDown(self):
@@ -85,11 +86,23 @@ class TestWeeklySchedule(NoCommit, FrappeTestCase):
 
 	def test_failure_does_not_set_guard(self):
 		self._gen.stop()
-		with patch.object(WP, "generate", side_effect=RuntimeError("boom")), patch.object(frappe, "log_error") as le:
+		with patch.object(WP, "generate_week", side_effect=RuntimeError("boom")), patch.object(frappe, "log_error") as le:
 			self.assertEqual(daily.maybe_weekly(D(2026, 12, 5, 6)), "idle")
 		self.assertTrue(le.called)
 		self._gen.start()
 		self.assertEqual(daily.maybe_weekly(D(2026, 12, 5, 7)), "generated")
+
+	def test_failed_sections_do_not_set_guard(self):
+		"""generate catches a section's error and carries on: the run returns, but with
+		failures. The guard must stay unset so the next hourly tick retries."""
+		self.failed = 1
+		self.assertEqual(daily.maybe_weekly(D(2026, 12, 5, 6)), "retry")
+		self.assertIsNone(frappe.cache.get_value(daily.WEEKLY_GUARD_KEY))
+		self.failed = 0
+		self.calls.clear()
+		self.assertEqual(daily.maybe_weekly(D(2026, 12, 5, 7)), "generated")
+		self.assertEqual(len(self.calls), 1)
+		self.assertEqual(frappe.cache.get_value(daily.WEEKLY_GUARD_KEY), WEEK)
 
 	def test_bad_run_hour_does_not_break_morning_sheet(self):
 		# run_hour 24 would make the morning run never fire either, so break the

@@ -56,6 +56,9 @@ class TestMigratedSiteIsWhole(FrappeTestCase):
 		expected and CORRECT — the engine's designed behaviour is to refuse to
 		plan and flag when weather data is incomplete, never to silently return
 		zero. The same zero on a site with fresh weather would be a real defect.
+		A weekly-plan run on a site with no active shift rows attempts nothing
+		either, and its summary says so ("no farm has active shift rows"): a
+		missing shift is as true a reason as missing weather.
 		This test asserts health (no failures, and a stated reason when nothing
 		was attempted), not volume — it must not be loosened further, and a
 		future 0-attempt run must not be "fixed" by fabricating weather data.
@@ -66,7 +69,7 @@ class TestMigratedSiteIsWhole(FrappeTestCase):
 		if run.shifts_attempted == 0:
 			explanation = f"{run.summary or ''} {run.error_summary or ''}".lower()
 			self.assertTrue(
-				any(word in explanation for word in ("weather", "reading")),
+				any(word in explanation for word in ("weather", "reading", "shift")),
 				"a 0-attempt run must say why, not fail silently",
 			)
 
