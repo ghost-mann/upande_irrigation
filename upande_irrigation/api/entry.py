@@ -197,14 +197,16 @@ def _perms(cfg):
 	dt = cfg["doctype"]
 	if cfg["read_only"]:
 		return {"can_read": bool(frappe.has_permission(dt, "read")), "can_create": False, "can_write": False,
-		        "can_submit": False}
-	single = frappe.get_meta(dt).issingle
+		        "can_submit": False, "can_cancel": False}
+	meta = frappe.get_meta(dt)
 	write = bool(frappe.has_permission(dt, "write"))
 	return {
 		"can_read": bool(frappe.has_permission(dt, "read")),
-		"can_create": write if single else bool(frappe.has_permission(dt, "create")),
+		"can_create": write if meta.issingle else bool(frappe.has_permission(dt, "create")),
 		"can_write": write,
-		"can_submit": bool(frappe.get_meta(dt).is_submittable) and bool(frappe.has_permission(dt, "submit")),
+		"can_submit": bool(meta.is_submittable) and bool(frappe.has_permission(dt, "submit")),
+		# submit and cancel are separate rights (Irrigation User may submit, not cancel)
+		"can_cancel": bool(meta.is_submittable) and bool(frappe.has_permission(dt, "cancel")),
 	}
 
 
@@ -315,6 +317,50 @@ def act(tab: str, name: str, action: str):
 	record = frappe.get_doc(cfg["doctype"], name)
 	record.submit() if action == "submit" else record.cancel()
 	return record.as_dict()
+
+
+LINK_LIMIT = 20
+
+
+@frappe.whitelist(methods=["GET"])
+def link_options(doctype: str, txt: str = ""):
+	"""Names (at most 20) of `doctype` containing `txt`, for a Link input's suggestions.
+
+	Only doctypes some tab's form, filters or child rows link to are served; any
+	other is refused. A user without read or select permission on it gets [],
+	not an error (the screen offers no suggestions rather than failing), and the
+	list itself goes through frappe.get_list, so permissions are never widened."""
+	if not isinstance(doctype, str) or doctype not in _link_doctypes():
+		# ValidationError, not PermissionError: the dashboard reads any 403 as an expired session
+		frappe.throw(_("No suggestions for {0} here.").format(cstr(doctype)[:80]), frappe.ValidationError)
+	if not (frappe.has_permission(doctype, "select") or frappe.has_permission(doctype, "read")):
+		return []
+	pattern = cstr(txt).strip()[:140]
+	pattern = "".join("\\" + c if c in "\\%_" else c for c in pattern)
+	try:
+		return frappe.get_list(doctype, filters=[["name", "like", f"%{pattern}%"]], pluck="name", order_by="name asc",
+		                       limit_page_length=LINK_LIMIT)
+	except frappe.PermissionError:
+		frappe.clear_last_message()
+		return []
+
+
+def _link_doctypes():
+	"""Every doctype a tab's form, filters or editable child rows link to."""
+	out = set()
+	for tab, cfg in TYPES.items():
+		if not frappe.db.exists("DocType", cfg["doctype"]):
+			continue
+		metas = [(_row_meta(cfg), cfg["form"] + cfg["filters"])]
+		child = _child_meta(cfg)
+		if child:
+			metas.append((child, _editable(child)))
+		for meta, fields in metas:
+			for fn in fields:
+				df = meta.get_field(fn)
+				if df and df.fieldtype == "Link" and df.options:
+					out.add(df.options)
+	return out
 
 
 # ── internals ─────────────────────────────────────────────────────────────────

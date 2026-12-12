@@ -25,7 +25,7 @@ import { pagehead, statusStrip, icon } from "./shell.js";
 /* Pure helpers live in their own module so node --test can load them. Carry
  * the page's ?v= token so a deploy is not served a stale copy (see shell.js). */
 const V = new URL(import.meta.url).search;
-const { filterQuery, collectForm, formValue, inputValue, isLockedRow, likePattern, cellText, panelMode } = await import(
+const { filterQuery, collectForm, formValue, inputValue, isLockedRow, cellText, panelMode } = await import(
 	`./entry.js${V}`
 );
 
@@ -85,6 +85,10 @@ function makeView(tabId, label) {
 			this.doc = undefined; /* undefined: panel closed; null: a new record */
 			this.snapshot = "";
 			this.linkTimers = new Map();
+			/* Request counters: only the latest list / suggestion response is applied,
+			 * so a slow older answer cannot overwrite a newer one. */
+			this.loadSeq = 0;
+			this.linkSeq = new Map();
 			this.alive = true;
 			this.onUnload = (e) => {
 				if (this.isDirty()) {
@@ -178,14 +182,16 @@ ${pagehead(label, "Data entry", "", `<span class="list__meta" data-e="count"></s
 			const { api, filters } = this.ctx;
 			const q = { ...filterQuery(this.tab, filters, this.tabFilters), page_length: PAGE };
 			const body = this.$("body");
+			const seq = ++this.loadSeq;
 			try {
 				const { data } = await api.get(`${M}list_rows`, q);
-				if (!this.alive) return;
+				if (!this.alive || seq !== this.loadSeq) return;
 				this.rows = (data && data.rows) || [];
 				this.total = (data && data.total) || 0;
 				this.renderMissing(data && data.missing_days);
 				this.renderTable(body);
 			} catch (err) {
+				if (!this.alive || seq !== this.loadSeq) return;
 				this.status(`Could not load ${label.toLowerCase()}: ${err.message}`);
 			}
 		},
@@ -197,7 +203,7 @@ ${pagehead(label, "Data entry", "", `<span class="list__meta" data-e="count"></s
 			const sub = [
 				t.read_only ? "Read-only: these records come from devices." : "",
 				t.append_only ? "Add-only: a logged event cannot be changed." : "",
-				t.single ? `Rows of ${esc(t.doctype)}.` : "",
+				t.single ? `Rows of ${t.doctype}.` : "", /* plain text: escaped once below */
 				t.date_field ? "" : "Not filtered by the period.",
 				t.farm_field ? "" : "Not filtered by farm.",
 			]
@@ -599,14 +605,23 @@ ${editable ? `<button class="btn ghost small" type="button" data-p="addrow" styl
 			if (!name) return;
 			if (action === "cancel" && !window.confirm(`Cancel ${name}? A cancelled record no longer counts and cannot be edited.`)) return;
 			btn.disabled = true;
+			let saved = null;
 			try {
 				/* unsaved figures are what the user is submitting: save them first */
-				if (action === "submit" && this.isDirty()) await this.persist();
+				if (action === "submit" && this.isDirty()) saved = await this.persist();
 				const { data } = await this.ctx.api.post(`${M}act`, { tab: tabId, name, action });
 				this.renderPanel(data, data);
 				this.panelStatus(`${name} ${action === "submit" ? "submitted" : "cancelled"}.`, "ok");
 				await this.load();
 			} catch (err) {
+				if (saved) {
+					/* the save went through, the submit did not: show the saved draft
+					 * so the dirty check starts from what the server now holds */
+					this.renderPanel(saved, saved);
+					this.panelStatus(`Saved ${name}, but could not submit it: ${err.message}`);
+					this.load();
+					return;
+				}
 				this.panelStatus(`Could not ${action} ${name}: ${err.message}`);
 				btn.disabled = false;
 			}
@@ -614,9 +629,11 @@ ${editable ? `<button class="btn ghost small" type="button" data-p="addrow" styl
 
 		/* ── link suggestions ────────────────────────────────────────────── */
 
-		/* Each Link input gets a <datalist> filled from frappe.client.get_list
-		 * (names only, 20, matching what was typed) once the user types or
-		 * focuses it. A doctype the user cannot read just offers nothing. */
+		/* Each Link input gets a <datalist> filled from entry.link_options (names
+		 * only, 20, containing what was typed) once the user types or focuses it.
+		 * Not frappe.client.get_list: its 403 for a doctype the role cannot read
+		 * would read as an expired session in api.js and bounce to /login.
+		 * link_options answers [] instead. */
 		bindLinks(root) {
 			root.querySelectorAll("input[data-link]").forEach((inp) => {
 				const id = inp.getAttribute("list");
@@ -631,16 +648,15 @@ ${editable ? `<button class="btn ghost small" type="button" data-p="addrow" styl
 					this.linkTimers.set(
 						id,
 						setTimeout(async () => {
+							const seq = (this.linkSeq.get(id) || 0) + 1;
+							this.linkSeq.set(id, seq);
 							try {
-								const { data } = await this.ctx.api.getList(inp.dataset.link, {
-									fields: ["name"],
-									filters: [["name", "like", likePattern(inp.value)]],
-									limit: 20,
-								});
+								const { data } = await this.ctx.api.get(`${M}link_options`, { doctype: inp.dataset.link, txt: inp.value });
+								if (!this.alive || this.linkSeq.get(id) !== seq) return;
 								const esc = this.ctx.charts.esc;
-								dl.innerHTML = (data || []).map((r) => `<option value="${esc(r.name)}"></option>`).join("");
+								dl.innerHTML = (data || []).map((n) => `<option value="${esc(n)}"></option>`).join("");
 							} catch (e) {
-								/* no read permission on the linked doctype: no suggestions */
+								/* suggestions are a convenience: a failure just offers none */
 							}
 						}, 250)
 					);

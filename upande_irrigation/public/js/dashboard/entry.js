@@ -92,12 +92,6 @@ export function isLockedRow(row, sourceField) {
 	return !blank(v) && v !== MANUAL_SOURCE;
 }
 
-/* A LIKE pattern matching the typed text anywhere, with its wildcards literal. */
-export function likePattern(text) {
-	const t = String(text || "").trim().replace(/[\\%_]/g, (c) => `\\${c}`);
-	return t ? `%${t}%` : "%";
-}
-
 /* A table cell's plain text (the caller escapes it). */
 export function cellText(fieldtype, v) {
 	if (fieldtype === "Check") return Number(v) ? "✓" : "";
@@ -113,7 +107,8 @@ export function cellText(fieldtype, v) {
 /* What the side panel offers for `doc` (null = a new record):
  *   editable — inputs and Save;
  *   submit   — a saved draft of a tab that may submit, for a user who may;
- *   cancel   — a submitted record, same conditions. */
+ *   cancel   — a submitted record of a tab that may cancel, for a user with
+ *              the cancel right (separate from submit). */
 export function panelMode(tab, doc) {
 	const none = { editable: false, submit: false, cancel: false };
 	if (tab.read_only) return none;
@@ -124,6 +119,6 @@ export function panelMode(tab, doc) {
 	return {
 		editable: ds === 0 && !!tab.can_write,
 		submit: ds === 0 && !!tab.can_submit && acts.includes("submit"),
-		cancel: ds === 1 && !!tab.can_submit && acts.includes("cancel"),
+		cancel: ds === 1 && !!tab.can_cancel && acts.includes("cancel"),
 	};
 }

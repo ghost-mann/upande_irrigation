@@ -247,3 +247,31 @@ class TestEntryApi(NoCommit, FrappeTestCase):
 			E.act("transfers", name, "submit")
 			with self.assertRaises(frappe.ValidationError):
 				E.act("transfers", name, "cancel")
+
+	def test_types_report_cancel_right_apart_from_submit(self):
+		tabs = {t["tab"]: t for t in E.types()}
+		self.assertTrue(tabs["transfers"]["can_cancel"])  # Administrator
+		self.assertFalse(tabs["weather"]["can_cancel"])  # not submittable
+		# a role that may submit but not cancel: can_cancel follows the cancel right only
+		with patch.object(E.frappe, "has_permission", side_effect=lambda dt, ptype="read", *a, **k: ptype != "cancel"):
+			tabs = {t["tab"]: t for t in E.types()}
+		self.assertTrue(tabs["transfers"]["can_submit"])
+		self.assertFalse(tabs["transfers"]["can_cancel"])
+
+	def test_link_options_names_matching_typed_text(self):
+		got = E.link_options("Farm", "Entry Farm")
+		self.assertIn(FARM, got)
+		self.assertLessEqual(len(E.link_options("Warehouse", "")), 20)
+		# `_` is literal, not a one-character wildcard
+		self.assertEqual(E.link_options("Farm", "_Test_Entry"), [])
+		self.assertIn(FARM, E.link_options("Farm", "_Test Entry"))
+
+	def test_link_options_empty_without_read_or_select(self):
+		frappe.set_user(self.nobody())
+		self.assertEqual(E.link_options("Farm", ""), [])
+		self.assertEqual(E.link_options("Warehouse", "Entry"), [])
+
+	def test_link_options_refuses_doctypes_no_tab_links_to(self):
+		for dt in ("User", "Salary Slip", "DocType", ""):
+			with self.assertRaises(frappe.ValidationError):
+				E.link_options(dt, "")

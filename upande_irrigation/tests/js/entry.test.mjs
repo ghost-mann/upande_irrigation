@@ -6,7 +6,6 @@ import {
 	inputValue,
 	collectForm,
 	isLockedRow,
-	likePattern,
 	cellText,
 	panelMode,
 } from "../../public/js/dashboard/entry.js";
@@ -105,12 +104,6 @@ test("isLockedRow: a row from a device, not one typed by hand", () => {
 	assert.equal(isLockedRow({ source: "Sensor" }, null), false);
 });
 
-test("likePattern escapes LIKE wildcards in what was typed", () => {
-	assert.equal(likePattern("BLK_1"), "%BLK\\_1%");
-	assert.equal(likePattern("50%"), "%50\\%%");
-	assert.equal(likePattern("  "), "%");
-});
-
 test("cellText formats by fieldtype", () => {
 	assert.equal(cellText("Check", 1), "✓");
 	assert.equal(cellText("Check", 0), "");
@@ -122,12 +115,16 @@ test("cellText formats by fieldtype", () => {
 });
 
 test("panelMode decides what the panel lets the user do", () => {
-	const tab = { read_only: false, append_only: false, can_create: true, can_write: true, can_submit: true, actions: ["submit", "cancel"] };
+	const tab = { read_only: false, append_only: false, can_create: true, can_write: true, can_submit: true, can_cancel: true, actions: ["submit", "cancel"] };
 	assert.deepEqual(panelMode(tab, null), { editable: true, submit: false, cancel: false });
 	assert.deepEqual(panelMode(tab, { name: "X", docstatus: 0 }), { editable: true, submit: true, cancel: false });
 	assert.deepEqual(panelMode(tab, { name: "X", docstatus: 1 }), { editable: false, submit: false, cancel: true });
 	assert.deepEqual(panelMode(tab, { name: "X", docstatus: 2 }), { editable: false, submit: false, cancel: false });
-	assert.deepEqual(panelMode({ ...tab, can_submit: false }, { name: "X", docstatus: 1 }), { editable: false, submit: false, cancel: false });
+	/* submit and cancel are separate rights: Irrigation User may submit, not cancel */
+	assert.deepEqual(panelMode({ ...tab, can_cancel: false }, { name: "X", docstatus: 1 }), { editable: false, submit: false, cancel: false });
+	assert.deepEqual(panelMode({ ...tab, can_cancel: false }, { name: "X", docstatus: 0 }), { editable: true, submit: true, cancel: false });
+	assert.deepEqual(panelMode({ ...tab, can_submit: false }, { name: "X", docstatus: 1 }), { editable: false, submit: false, cancel: true });
+	assert.deepEqual(panelMode({ ...tab, can_submit: false }, { name: "X", docstatus: 0 }), { editable: true, submit: false, cancel: false });
 	assert.deepEqual(panelMode({ ...tab, can_write: false }, { name: "X", docstatus: 0 }), { editable: false, submit: true, cancel: false });
 	assert.deepEqual(panelMode({ ...tab, can_create: false }, null), { editable: false, submit: false, cancel: false });
 	const valves = { ...tab, append_only: true, actions: [] };
