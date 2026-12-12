@@ -25,6 +25,14 @@ def _weather(farm, date, **kw):
 	                       "minimum_temperature": 12, "maximum_temperature": 28, **kw}).insert(ignore_permissions=True)
 
 
+def _intake():
+	"""The farm's one reservoir intake (meter factor 10), shared by the tests that log transfers."""
+	return frappe.db.get_value("Irrigation Pump Profile", {"farm": FARM, "pump_role": "Reservoir intake"}) or \
+		frappe.get_doc({"doctype": "Irrigation Pump Profile", "farm": FARM, "pump_role": "Reservoir intake",
+		                "pump_name": "_Entry Main", "water_meter_multiplier": 10,
+		                "electricity_meter_multiplier": 1}).insert(ignore_permissions=True).name
+
+
 class TestEntryApi(NoCommit, FrappeTestCase):
 	@classmethod
 	def setUpClass(cls):
@@ -37,6 +45,12 @@ class TestEntryApi(NoCommit, FrappeTestCase):
 
 	def tearDown(self):
 		frappe.set_user("Administrator")
+
+	def nobody(self):
+		if not frappe.db.exists("User", NOBODY):
+			frappe.get_doc({"doctype": "User", "email": NOBODY, "first_name": "Entry", "send_welcome_email": 0,
+			                "user_type": "System User"}).insert(ignore_permissions=True)
+		return NOBODY
 
 	def test_types_hide_missing_doctypes(self):
 		fake = dict(E.TYPES["weather"], doctype="_No Such Doctype XYZ")
@@ -90,10 +104,7 @@ class TestEntryApi(NoCommit, FrappeTestCase):
 		self.assertEqual(E.list_rows("weather", from_date="2026-04-01", to_date="2026-04-04")["missing_days"], [])
 
 	def test_save_respects_permissions(self):
-		if not frappe.db.exists("User", NOBODY):
-			frappe.get_doc({"doctype": "User", "email": NOBODY, "first_name": "Entry", "send_welcome_email": 0,
-			                "user_type": "System User"}).insert(ignore_permissions=True)
-		frappe.set_user(NOBODY)
+		frappe.set_user(self.nobody())
 		with self.assertRaises(frappe.PermissionError):
 			E.save("weather", {"farm": FARM, "date": "2026-04-10", "rainfall_mm": 1, "pan_cups": 1,
 			                   "minimum_temperature": 10, "maximum_temperature": 20})
@@ -123,9 +134,7 @@ class TestEntryApi(NoCommit, FrappeTestCase):
 		self.assertEqual(frappe.db.count("Irrometer Reading", {"parent": doc.name}), 0)
 
 	def test_transfer_submit_and_cancel(self):
-		frappe.get_doc({"doctype": "Irrigation Pump Profile", "farm": FARM, "pump_role": "Reservoir intake",
-		                "pump_name": "_Entry Main", "water_meter_multiplier": 10,
-		                "electricity_meter_multiplier": 1}).insert(ignore_permissions=True)
+		_intake()
 		saved = E.save("transfers", {"farm": FARM, "date": "2026-05-02", "start_time": 7, "stop_time": 9,
 		                             "water_meter_reading_start": 100, "water_meter_reading_stop": 110})
 		self.assertEqual(saved["water_used"], 100)  # controller math ran
@@ -167,3 +176,74 @@ class TestEntryApi(NoCommit, FrappeTestCase):
 		saved = E.save("expected_rain", {"farm": FARM, "jan": 40, "feb": 30})
 		rows = E.list_rows("expected_rain", farm=FARM)["rows"]
 		self.assertEqual([(r["name"], r["jan"]) for r in rows], [(saved["name"], 40)])
+
+	def test_valve_events_are_append_only(self):
+		self.assertTrue(E.TYPES["valves"]["append_only"])
+		self.assertNotIn("source", E.TYPES["valves"]["form"])
+		valve = frappe.get_doc({"doctype": "Tank And Valve", "asset_type": "Valve", "asset_label": "_TE Valve 1",
+		                        "farm": FARM, "block": self.block}).insert(ignore_permissions=True).name
+		saved = E.save("valves", {"valve": valve, "block": self.block, "at": "2026-05-04 08:00:00",
+		                          "from_state": "Closed", "to_state": "Open", "source": "Hardware", "user": "x@y.z"})
+		self.assertEqual(saved["source"], "Operator")
+		self.assertEqual(saved["user"], "Administrator")
+		with self.assertRaises(frappe.ValidationError):
+			E.save("valves", {"name": saved["name"], "to_state": "Closed"})
+		self.assertEqual(frappe.db.get_value("Valve Event", saved["name"], "to_state"), "Open")
+		with self.assertRaises(frappe.ValidationError):
+			E.save("valves", {"name": ["x"], "to_state": "Closed"})
+
+	def test_manual_irrometer_rows_are_marked_manual(self):
+		saved = E.save("weather", {"farm": FARM, "date": "2026-05-05", "rainfall_mm": 0, "pan_cups": 10,
+		                           "minimum_temperature": 11, "maximum_temperature": 27,
+		                           "irrometer_reading": [{"irrigation_block": self.block, "irrometer_1ft_reading": 20,
+		                                                  "source": "Sensor"}]})
+		row = frappe.get_doc("Weather Reading", saved["name"]).irrometer_reading[0]
+		self.assertEqual(row.source, "Manual")
+		# a manual row cannot be relabelled as a device's
+		E.save("weather", {"name": saved["name"], "irrometer_reading": [{"name": row.name, "source": "Sensor"}]})
+		self.assertEqual(frappe.db.get_value("Irrometer Reading", row.name, "source"), "Manual")
+		with self.assertRaises(frappe.ValidationError):
+			E.save("weather", {"name": saved["name"], "irrometer_reading": [{"name": {"x": 1}}]})
+
+	def test_sensor_irrometer_rows_cannot_be_edited(self):
+		w = _weather(FARM, "2026-05-06", irrometer_reading=[
+			{"irrigation_block": self.block, "irrometer_1ft_reading": 18, "source": "Sensor", "sensor": "LOGGER-1"}])
+		row = w.irrometer_reading[0]
+		# sent back unchanged (as the form does) is fine, alongside a new manual row
+		E.save("weather", {"name": w.name, "irrometer_reading": [
+			{"name": row.name, "irrigation_block": self.block, "irrometer_1ft_reading": 18.0, "source": "Sensor"},
+			{"irrigation_block": self.block, "irrometer_2ft_reading": 30}]})
+		self.assertEqual(frappe.db.count("Irrometer Reading", {"parent": w.name}), 2)
+		for change in ({"irrometer_1ft_reading": 25}, {"source": "Manual"}):
+			with self.assertRaises(frappe.ValidationError):
+				E.save("weather", {"name": w.name, "irrometer_reading": [{"name": row.name, **change}]})
+		# left out of the list: kept, not deleted
+		E.save("weather", {"name": w.name, "irrometer_reading": []})
+		kept = frappe.get_all("Irrometer Reading", filters={"parent": w.name},
+		                      fields=["name", "source", "irrometer_1ft_reading", "sensor"])
+		self.assertEqual([(k.name, k.source, k.irrometer_1ft_reading, k.sensor) for k in kept],
+		                 [(row.name, "Sensor", 18, "LOGGER-1")])
+
+	def test_page_length_is_clamped(self):
+		with patch.object(E.frappe, "get_list", wraps=frappe.get_list) as gl:
+			E.list_rows("stages", page_length=100000)
+		self.assertEqual(gl.call_args_list[0].kwargs["limit_page_length"], E.MAX_PAGE)
+		self.assertEqual(E.MAX_PAGE, 500)
+		with patch.object(E, "today", return_value="2026-12-31"):
+			days = E._missing_days(OTHER, "2020-01-01", "2026-12-31")  # OTHER has no readings
+		self.assertEqual(len(days), 366)
+		self.assertEqual(days[-1], "2026-12-31")
+
+	def test_act_refused_without_submit_right(self):
+		_intake()
+		name = E.save("transfers", {"farm": FARM, "date": "2026-05-07", "start_time": 7, "stop_time": 8})["name"]
+		frappe.set_user(self.nobody())
+		with self.assertRaises(frappe.PermissionError):
+			E.act("transfers", name, "submit")
+		frappe.set_user("Administrator")
+		self.assertEqual(frappe.db.get_value("Water Transfer", name, "docstatus"), 0)
+		self.assertEqual(E.TYPES["transfers"]["actions"], ["submit", "cancel"])
+		with patch.dict(E.TYPES, {"transfers": dict(E.TYPES["transfers"], actions=["submit"])}):
+			E.act("transfers", name, "submit")
+			with self.assertRaises(frappe.ValidationError):
+				E.act("transfers", name, "cancel")

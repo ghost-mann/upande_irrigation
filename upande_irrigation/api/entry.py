@@ -25,7 +25,8 @@ import datetime
 import frappe
 from frappe import _
 from frappe.query_builder.functions import Count
-from frappe.utils import add_days, cint, getdate, today
+from frappe.utils import add_days, cint, cstr, getdate, today
+from frappe.utils.data import cast
 
 MONTHS = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"]
 _METER_FORM = ["date", "pump", "irrigation_section", "previous_reading", "new_reading"]
@@ -33,9 +34,20 @@ _METER_COLUMNS = ["date", "farm", "irrigation_section", "pump", "previous_readin
 _SHIFT_FIELDS = ["shift", "block", "farm", "section", "is_active", "application_rate_mm_hr", "irrigation_coverage"]
 
 
-def _t(doctype, date_field=None, farm_field="farm", filters=(), columns=(), form=(), child=None, read_only=False):
+# Submittable tabs: what `act` may do. Same rights as Desk; the user's own submit/cancel
+# permission still decides.
+SUBMIT_CANCEL = ("submit", "cancel")
+MAX_PAGE = 500
+MAX_MISSING_SPAN = 366  # days
+
+
+def _t(doctype, date_field=None, farm_field="farm", filters=(), columns=(), form=(), child=None, read_only=False,
+       append_only=False, actions=()):
+	"""append_only: records can be added here, never edited (`save` refuses a `name`).
+	actions: what `act` may run on the tab's records."""
 	return {"doctype": doctype, "date_field": date_field, "farm_field": farm_field, "filters": list(filters),
-	        "columns": list(columns), "form": list(form), "child": child, "read_only": read_only}
+	        "columns": list(columns), "form": list(form), "child": child, "read_only": read_only,
+	        "append_only": append_only, "actions": list(actions)}
 
 
 TYPES = {
@@ -49,16 +61,19 @@ TYPES = {
 		"Water Transfer", "date", filters=["pump", "flag"],
 		columns=["date", "farm", "pump", "start_time", "stop_time", "total_hours", "water_used", "electricity_used", "flag"],
 		form=["farm", "date", "pump", "start_time", "stop_time", "water_meter_reading_start", "water_meter_reading_stop",
-		      "electricity_meter_reading_start", "electricity_meter_reading_stop"]),
+		      "electricity_meter_reading_start", "electricity_meter_reading_stop"],
+		actions=SUBMIT_CANCEL),
 	"water_meters": _t("Water Meter Reading", "date", filters=["irrigation_section", "pump", "flag"],
-	                   columns=_METER_COLUMNS, form=_METER_FORM),
+	                   columns=_METER_COLUMNS, form=_METER_FORM, actions=SUBMIT_CANCEL),
 	"electricity": _t("Electricity Meter Reading", "date", filters=["irrigation_section", "pump"],
-	                  columns=_METER_COLUMNS, form=_METER_FORM),
+	                  columns=_METER_COLUMNS, form=_METER_FORM, actions=SUBMIT_CANCEL),
 	# Valve Event has no farm of its own: the farm filter goes through its block.
+	# Read + add only: an event is a log line, and one typed here is always the
+	# operator's (source/user set by the server, see ON_INSERT).
 	"valves": _t(
 		"Valve Event", "at", farm_field=None, filters=["block", "valve", "source"],
 		columns=["at", "valve", "block", "from_state", "to_state", "source", "user"],
-		form=["valve", "block", "at", "from_state", "to_state", "source"]),
+		form=["valve", "block", "at", "from_state", "to_state"], append_only=True),
 	"run_sheets": _t(
 		"Irrigation Run Sheet", "date", filters=["status"],
 		columns=["date", "farm", "status", "generated_at", "summary"],
@@ -70,7 +85,8 @@ TYPES = {
 		columns=["date", "farm", "pump_start_time", "pump_stop_time", "total_hours", "electricity_used_units",
 		         "volume_of_water_used_m3"],
 		form=["date", "farm", "pump_start_time", "pump_stop_time", "new_electricity_meter_reading",
-		      "new_water_meter_reading"]),
+		      "new_water_meter_reading"],
+		actions=SUBMIT_CANCEL),
 	"sensors": _t(
 		"Sensor Reading", "timestamp", farm_field=None, filters=["deveui", "sensor_type", "site_name"],
 		columns=["timestamp", "site_name", "sensor_name", "sensor_type", "value", "battery"], read_only=True),
@@ -107,6 +123,15 @@ LABELS = {
 
 # Tabs whose doctype has no farm field: the farm filter goes through a Warehouse link.
 FARM_VIA = {"valves": "block"}
+
+# Provenance, set by the server on records created here; the client cannot send it.
+# Values are constants or callables.
+ON_INSERT = {"valves": {"source": "Operator", "user": lambda: frappe.session.user}}
+
+# Child rows that may come from a device: (field, manual value). Rows added here get
+# the manual value; a row carrying any other value (a logger's) is kept untouched
+# and cannot be edited or removed through `save`.
+CHILD_SOURCE = {"weather": ("source", "Manual")}
 
 _NO_DATA = frozenset(("Section Break", "Column Break", "Tab Break", "HTML", "Button", "Fold", "Heading", "Image"))
 _TABLES = frozenset(("Table", "Table MultiSelect"))
@@ -152,10 +177,20 @@ def _describe(meta, fieldnames):
 	return out
 
 
-def _editable(meta):
+def _editable(meta, exclude=()):
 	"""Child-row fields a user may type: data fields that are neither read-only nor tables."""
 	return [df.fieldname for df in meta.fields
-	        if df.fieldtype not in _NO_DATA and df.fieldtype not in _TABLES and not df.read_only]
+	        if df.fieldtype not in _NO_DATA and df.fieldtype not in _TABLES and not df.read_only
+	        and df.fieldname not in exclude]
+
+
+def _name(value):
+	"""A record or row name from the client: a non-empty string, or None."""
+	if value in (None, ""):
+		return None
+	if not isinstance(value, str):
+		frappe.throw(_("Invalid name: {0}").format(frappe.as_json(value)[:80]), frappe.ValidationError)
+	return value
 
 
 def _perms(cfg):
@@ -194,6 +229,8 @@ def types():
 			"form": _describe(meta, cfg["form"]),
 			"child_fields": _describe(child, [df.fieldname for df in child.fields if df.fieldtype not in _NO_DATA])
 			if child else [],
+			"child_source": CHILD_SOURCE.get(tab, (None,))[0],
+			"append_only": cfg["append_only"], "actions": cfg["actions"],
 			**_perms(cfg),
 		})
 	return out
@@ -208,7 +245,7 @@ def list_rows(tab: str, farm=None, from_date=None, to_date=None, filters=None, s
 	period: the days up to today with no reading for that farm."""
 	cfg = _cfg(tab)
 	clean = _clean_filters(cfg, frappe.parse_json(filters) if filters else {})
-	start, page_length = max(cint(start), 0), max(cint(page_length), 0) or 50
+	start, page_length = max(cint(start), 0), min(max(cint(page_length), 0) or 50, MAX_PAGE)
 	if _is_single_child(cfg):
 		return _list_single_child(cfg, farm, clean, start, page_length)
 
@@ -238,18 +275,27 @@ def save(tab: str, doc):
 	if cfg["read_only"]:
 		frappe.throw(_("{0} are read-only here.").format(_(LABELS.get(tab, tab))))
 	doc = frappe.parse_json(doc) or {}
+	if not isinstance(doc, dict):
+		frappe.throw(_("Expected a record."), frappe.ValidationError)
+	name = _name(doc.get("name"))
+	if name and cfg["append_only"]:
+		frappe.throw(_("{0} can be added here but not changed.").format(_(LABELS.get(tab, tab))))
 	if _is_single_child(cfg):
-		return _save_single_child(cfg, doc)
+		return _save_single_child(cfg, doc, name)
 
 	values = {k: doc[k] for k in cfg["form"] if k in doc}
-	if doc.get("name"):
-		record = frappe.get_doc(cfg["doctype"], doc["name"])
+	if name:
+		record = frappe.get_doc(cfg["doctype"], name)
 		record.update(values)
 	else:
-		record = frappe.get_doc({"doctype": cfg["doctype"], **values})
+		forced = {k: v() if callable(v) else v for k, v in ON_INSERT.get(tab, {}).items()}
+		record = frappe.get_doc({"doctype": cfg["doctype"], **values, **forced})
 	child = _child_meta(cfg)
 	if child and cfg["child"] in doc:
-		_replace_rows(record, cfg["child"], child, doc.get(cfg["child"]) or [])
+		rows = doc.get(cfg["child"]) or []
+		if not isinstance(rows, list):
+			frappe.throw(_("Expected a list of rows."), frappe.ValidationError)
+		_replace_rows(record, cfg["child"], child, rows, CHILD_SOURCE.get(tab))
 	if record.is_new():
 		record.insert()
 	else:
@@ -261,10 +307,11 @@ def save(tab: str, doc):
 def act(tab: str, name: str, action: str):
 	"""Submit or cancel a record of a submittable tab, with the user's own rights."""
 	cfg = _cfg(tab)
-	if cfg["read_only"] or not frappe.get_meta(cfg["doctype"]).is_submittable:
-		frappe.throw(_("{0} cannot be submitted.").format(_(LABELS.get(tab, tab))))
-	if action not in ("submit", "cancel"):
-		frappe.throw(_("Unknown action: {0}").format(action))
+	if cfg["read_only"] or not frappe.get_meta(cfg["doctype"]).is_submittable or action not in cfg["actions"]:
+		frappe.throw(_("{0}: {1} is not allowed here.").format(_(LABELS.get(tab, tab)), action))
+	name = _name(name)
+	if not name:
+		frappe.throw(_("Which record?"), frappe.ValidationError)
 	record = frappe.get_doc(cfg["doctype"], name)
 	record.submit() if action == "submit" else record.cancel()
 	return record.as_dict()
@@ -321,6 +368,7 @@ def _missing_days(farm, from_date, to_date):
 	start, end = getdate(from_date), min(getdate(to_date), getdate(today()))
 	if end < start:
 		return []
+	start = max(start, end - datetime.timedelta(days=MAX_MISSING_SPAN - 1))
 	have = {getdate(d) for d in frappe.get_list(
 		"Weather Reading", filters=[["farm", "=", farm], ["date", ">=", start], ["date", "<=", end]],
 		pluck="date", limit_page_length=0)}
@@ -328,21 +376,41 @@ def _missing_days(farm, from_date, to_date):
 	return [str(d) for d in days if d not in have]
 
 
-def _replace_rows(record, fieldname, child_meta, rows):
+def _replace_rows(record, fieldname, child_meta, rows, source=None):
 	"""Make `record`'s table exactly `rows`: a row with a known `name` keeps its stored
 	values and takes only the editable fields sent; a row without one is added; rows
-	not sent are removed."""
-	allowed = _editable(child_meta)
+	not sent are removed.
+
+	With `source` = (field, manual value): new rows are marked manual whatever the
+	client says; a stored row with another source (a device's) is kept as it is —
+	sent unchanged, left out, or refused if the client changed it."""
+	src_field, manual = source or (None, None)
+	allowed = _editable(child_meta, exclude=(src_field,))
 	existing = {r.name: r for r in record.get(fieldname) or []}
+
+	def locked(row):
+		return bool(src_field) and row.get(src_field) not in (None, "", manual)
+
 	keep = []
 	for raw in rows:
 		if not isinstance(raw, dict):
 			continue
 		values = {k: raw[k] for k in allowed if k in raw}
-		row = existing.pop(raw.get("name"), None)  # pop: a name sent twice is added, not shared
-		if row:
+		row = existing.pop(_name(raw.get("name")), None)  # pop: a name sent twice is added, not shared
+		if row and locked(row):
+			changed = [k for k, v in values.items()
+			           if cast(child_meta.get_field(k).fieldtype, v) != cast(child_meta.get_field(k).fieldtype, row.get(k))]
+			if src_field in raw and cstr(raw[src_field]) != cstr(row.get(src_field)):
+				changed.append(src_field)
+			if changed:
+				frappe.throw(_("Row {0} came from {1} and cannot be edited here ({2}).").format(
+					row.idx, row.get(src_field), ", ".join(changed)))
+		elif row:
 			row.update(values)
+		elif src_field:
+			values[src_field] = manual
 		keep.append(row or values)
+	keep += [r for r in existing.values() if locked(r)]  # device rows are never dropped here
 	record.set(fieldname, [])
 	for i, row in enumerate(keep, 1):
 		record.append(fieldname, row).idx = i
@@ -364,14 +432,14 @@ def _list_single_child(cfg, farm, clean, start, page_length):
 	return {"rows": rows[start:start + page_length], "total": len(rows), "missing_days": []}
 
 
-def _save_single_child(cfg, doc):
+def _save_single_child(cfg, doc, name):
 	frappe.has_permission(cfg["doctype"], "write", throw=True)
 	single = frappe.get_doc(cfg["doctype"])
 	values = {k: doc[k] for k in cfg["form"] if k in doc}
-	if doc.get("name"):
-		row = next((r for r in single.get(cfg["child"]) if r.name == doc["name"]), None)
+	if name:
+		row = next((r for r in single.get(cfg["child"]) if r.name == name), None)
 		if not row:
-			frappe.throw(_("Row {0} no longer exists.").format(doc["name"]), frappe.DoesNotExistError)
+			frappe.throw(_("Row {0} no longer exists.").format(name), frappe.DoesNotExistError)
 		row.update(values)
 	else:
 		row = single.append(cfg["child"], values)
