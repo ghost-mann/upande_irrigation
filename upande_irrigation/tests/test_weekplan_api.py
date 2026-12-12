@@ -106,6 +106,13 @@ class TestWeekPlanApi(NoCommit, FrappeTestCase):
 		                     order_by="creation desc", limit=1)
 		self.assertTrue(run)
 
+	def test_generate_reads_the_scheduler_once(self):
+		real = frappe.get_single
+		with patch("frappe.get_single", side_effect=real) as got:
+			WP.generate(FARM, WEEK)
+		reads = [c for c in got.call_args_list if c.args and c.args[0] == "Irrigation Scheduler"]
+		self.assertEqual(len(reads), 1)
+
 	def test_short_weather_gives_zero_with_note(self):
 		frappe.db.delete("Weather Reading", {"name": ["in", self.readings[:2]]})
 		WP.generate(FARM, WEEK)

@@ -107,20 +107,20 @@ def _is_edited(row, settings):
 	        or abs(float(row.hours_per_cycle or 0) - e) > EPS)
 
 
-def _farm_sections(farm):
-	"""{section: [shifts]} for the farm's active shift rows, sections with none dropped."""
-	rows = frappe.get_all("Irrigation Shift Block",
-	                      filters={"parent": S.SCHEDULER, "parenttype": S.SCHEDULER, "farm": farm, "is_active": 1},
-	                      fields=["shift"])
-	sections = {}
-	for shift in sorted({r.shift for r in rows if r.shift}):
-		sec = S.section_of(shift)
-		sections.setdefault(sec, None)
+def _farm_sections(farm, rows=None):
+	"""{section: [shifts]} for the farm's active shift rows, sections with none
+	dropped, and whether any active shift has no section. `rows`: the Scheduler's
+	shift_blocks read once by the caller (shifts.rows_once)."""
+	rows = S.rows_once() if rows is None else rows
+	mine = {r.shift for r in rows if r.shift and r.is_active and r.farm == farm}
+	memo, sections = {}, set()
+	for shift in mine:
+		sections.add(S.section_of(shift, rows, memo))
 	out = {}
 	for sec in sections:
 		if not sec:
 			continue
-		names = S.shifts_of_section(sec)
+		names = S.shifts_of_section(sec, rows=rows)
 		if names:
 			out[sec] = names
 	return out, None in sections
@@ -164,11 +164,11 @@ def _measure(plan, farm, section, week_start, settings):
 	return agg, stage_pct, ok
 
 
-def _size_rows(plan, shift_names, agg, stage_pct, ok, settings, keep_edits):
+def _size_rows(plan, shift_names, agg, stage_pct, ok, settings, keep_edits, shift_rows=None):
 	old = {r.shift: r for r in plan.get("rows") or []}
 	plan.set("rows", [])
 	for shift in shift_names:
-		o = S.shift_overrides(shift)
+		o = S.shift_overrides(shift, shift_rows)
 		rate = o["application_rate_mm_hr"] or settings["default_application_rate_mm_hr"]
 		cover = o["irrigation_coverage"] or settings["default_irrigation_coverage"]
 		if ok:
@@ -246,8 +246,9 @@ def generate(farm=None, week_start=None, force=False):
 	out, errors, attempted, created, skipped, failed = [], [], 0, 0, 0, 0
 	farms = [farm] if farm else _shift_farms()
 	sections_seen = 0
+	shift_rows = S.rows_once()  # one read of the Scheduler for the whole pass
 	for f in farms:
-		by_section, blank = _farm_sections(f)
+		by_section, blank = _farm_sections(f, shift_rows)
 		if blank:
 			audit.append("shift_results", {"farm": f, "status": "Skipped",
 			                               "message": "shifts with no section (set Section on the shift rows) — no plan"})
@@ -255,7 +256,7 @@ def generate(farm=None, week_start=None, force=False):
 			sections_seen += 1
 			attempted += len(names)
 			try:
-				res = _generate_section(f, section, names, week_start, settings, force)
+				res = _generate_section(f, section, names, week_start, settings, force, shift_rows)
 			except Exception as e:
 				failed += 1
 				errors.append(f"{section}: {e}")
@@ -284,7 +285,7 @@ def generate(farm=None, week_start=None, force=False):
 	return out
 
 
-def _generate_section(farm, section, shift_names, week_start, settings, force):
+def _generate_section(farm, section, shift_names, week_start, settings, force, shift_rows=None):
 	if not section:
 		frappe.throw("A week plan needs a section.")
 	name = frappe.db.get_value(PLAN, {"section": section, "week_start": week_start})
@@ -295,7 +296,7 @@ def _generate_section(farm, section, shift_names, week_start, settings, force):
 	if not name:
 		plan.update({"farm": farm, "section": section, "week_start": week_start, "status": "Draft"})
 	agg, stage_pct, ok = _measure(plan, farm, section, week_start, settings)
-	_size_rows(plan, shift_names, agg, stage_pct, ok, settings, keep_edits=not force)
+	_size_rows(plan, shift_names, agg, stage_pct, ok, settings, keep_edits=not force, shift_rows=shift_rows)
 	windows = _totals(plan, settings)
 	_relay(plan, settings, windows)
 	plan.save(ignore_permissions=True)

@@ -216,10 +216,10 @@ def _plans(farm, date):
 	return {sec: WP.plan_for(sec, date) for sec in sorted(by_section)}, notes
 
 
-def _row_section(r):
+def _row_section(r, shift_rows=None, memo=None):
 	from upande_irrigation import shifts as S
 
-	return r.get("section") or S.section_of(r.get("shift"))
+	return r.get("section") or S.section_of(r.get("shift"), shift_rows, memo)
 
 
 def _counted(farm, plan, date, kept):
@@ -255,6 +255,7 @@ def plan_from_week(farm, date, skip_shifts=(), kept=None):
 
 	`kept`: the sheet's rows the operator acted on (default: read from the saved
 	sheet). Their shifts are in `skip_shifts`; their time stays busy on their lane."""
+	from upande_irrigation import shifts as S
 	from upande_irrigation.api import weekplan as WP
 	from upande_irrigation.engine import weekly as W
 
@@ -266,6 +267,7 @@ def plan_from_week(farm, date, skip_shifts=(), kept=None):
 	kept = [r.as_dict() if hasattr(r, "as_dict") else r for r in kept]
 	cfg = _settings()
 	plans, notes = _plans(farm, date)
+	shift_rows, memo = (S.rows_once(), {}) if kept else (None, None)
 	pump_of = pumps(farm)
 	now = frappe.utils.now_datetime()
 	not_before = now if date == now.date() else None
@@ -288,7 +290,7 @@ def plan_from_week(farm, date, skip_shifts=(), kept=None):
 			windows = R.windows_for_date(date, _default_window(cfg))
 			reasons.append("no Pump Profile for this section — default run window")
 		lanes = WP.lanes_for(farm, section)
-		mine = [r for r in kept if _row_section(r) == section]
+		mine = [r for r in kept if _row_section(r, shift_rows, memo) == section]
 		requests = [r for r in WP.today_requests(plan, date, _counted(farm, plan, date, mine))
 		            if r["shift"] not in skip_shifts]
 		if not requests:

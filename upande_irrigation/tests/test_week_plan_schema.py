@@ -57,3 +57,30 @@ class TestWeekPlanSchema(NoCommit, FrappeTestCase):
 		got = shifts.shifts_of_section(self.section)
 		self.assertEqual(got, ["_TWP - SHIFT 2", "_TWP - SHIFT 10"])
 		self.assertEqual(shifts.section_of("_TWP - SHIFT 2"), self.section)
+
+	def test_shift_split_across_sections_belongs_to_one(self):
+		other = make_warehouse("_TWR_SECTION", is_group=1, farm=FARM)
+		# rows written straight to the table (as an old import could) disagree on section
+		_add_row("_TWP - SHIFT 4", section=self.section)
+		_add_row("_TWP - SHIFT 4", section=other)
+		mine, theirs = shifts.shifts_of_section(self.section), shifts.shifts_of_section(other)
+		self.assertEqual(("_TWP - SHIFT 4" in mine) + ("_TWP - SHIFT 4" in theirs), 1)
+		self.assertIn("_TWP - SHIFT 4", shifts.shifts_of_section(shifts.section_of("_TWP - SHIFT 4")))
+
+	def test_scheduler_save_refuses_a_shift_whose_rows_disagree(self):
+		other = make_warehouse("_TWR_SECTION", is_group=1, farm=FARM)
+		blocks = [make_warehouse(f"_TWP Leaf {i}", parent=self.section, farm=FARM) for i in (1, 2)]
+		row = {"shift": "_TWP - SHIFT 5", "farm": FARM, "is_active": 1,
+		       "application_rate_mm_hr": 2.34, "irrigation_coverage": 59}
+		doc = frappe.get_doc("Irrigation Scheduler")
+		doc.set("shift_blocks", [])
+		doc.append("shift_blocks", {**row, "block": blocks[0], "section": self.section})
+		doc.append("shift_blocks", {**row, "block": blocks[1], "section": other})
+		with self.assertRaisesRegex(frappe.ValidationError, "section"):
+			doc.save(ignore_permissions=True)
+		doc.shift_blocks[1].section = self.section
+		doc.shift_blocks[1].irrigation_coverage = 70
+		with self.assertRaisesRegex(frappe.ValidationError, "irrigation_coverage"):
+			doc.run_method("validate")
+		doc.shift_blocks[1].irrigation_coverage = 59
+		doc.run_method("validate")  # rows that agree pass

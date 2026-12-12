@@ -1,6 +1,6 @@
 """Load the shift→block mapping into Irrigation Scheduler.shift_blocks.
 
-The table is denormalised — farm, is_active, rate and coverage are attributes of
+The table is denormalised — farm, section, is_active, rate and coverage are attributes of
 the shift but live on every one of its block rows. That is only safe if the rows
 of a shift agree, so disagreement is a hard failure rather than a silent pick.
 
@@ -17,7 +17,7 @@ import os
 import frappe
 
 SCHEDULER = "Irrigation Scheduler"
-SHIFT_LEVEL = ("farm", "is_active", "application_rate_mm_hr", "irrigation_coverage")
+SHIFT_LEVEL = ("farm", "section", "is_active", "application_rate_mm_hr", "irrigation_coverage")
 
 # The four managed sections whose leaf warehouses this mapping is expected to cover.
 SECTIONS = ("23HA_SECTION - KL", "56HA_SECTION - KL", "65HA_SECTION - KL", "70HA_SECTION - KL")
