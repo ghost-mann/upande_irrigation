@@ -71,8 +71,16 @@ def _earliest(lane_busy, windows, earliest, length):
 	return None
 
 
+def _cycles(s):
+	return len(s["cycle_hours"]) if s.get("cycle_hours") else int(s.get("cycles") or 0)
+
+
 def place(shifts, windows, lanes, rest_hours, busy=(), not_before=None):
-	"""Lay every shift's cycles onto lanes, round-robin by cycle number."""
+	"""Lay every shift's cycles onto lanes, round-robin by cycle number.
+
+	A shift may give `cycle_hours` (one length per cycle); then it has
+	len(cycle_hours) cycles and cycle i runs cycle_hours[i - 1] hours. Otherwise it
+	has `cycles` cycles of `hours_per_cycle` each."""
 	windows = sorted(windows)
 	rest = datetime.timedelta(hours=float(rest_hours or 0))
 	lane_busy = {n: [] for n in range(1, max(1, int(lanes)) + 1)}
@@ -81,12 +89,12 @@ def place(shifts, windows, lanes, rest_hours, busy=(), not_before=None):
 
 	prev_end = {}
 	out = []
-	rounds = max((int(s.get("cycles") or 0) for s in shifts), default=0)
+	rounds = max((_cycles(s) for s in shifts), default=0)
 	for cycle_no in range(1, rounds + 1):
 		for s in shifts:
-			if cycle_no > int(s.get("cycles") or 0):
+			if cycle_no > _cycles(s):
 				continue
-			hours = float(s.get("hours_per_cycle") or 0)
+			hours = float(s["cycle_hours"][cycle_no - 1] if s.get("cycle_hours") else s.get("hours_per_cycle") or 0)
 			length = datetime.timedelta(hours=hours)
 			earliest = not_before
 			if s["shift"] in prev_end:

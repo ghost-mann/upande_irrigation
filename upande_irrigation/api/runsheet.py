@@ -1,17 +1,20 @@
 """The daily Irrigation Run Sheet — generation, operator status, and the views.
 
 generate(farm, date):
-  1. bring the block balance up to yesterday (api/balance.rebuild);
-  2. per shift, the driest member block decides Due / Ahead and the hours
-     (engine/runsheet.shift_need);
-  3. per pump, place cycles in that day's run windows (engine/runsheet.place);
-  4. write the farm's Run Sheet for the date, keeping every row the operator has
-     already acted on (Running, Done, Partial, Skipped) and never re-planning a
-     shift that has one.
+  1. keep every row the operator has already acted on (Running, Done, Partial,
+     Skipped) and never re-plan a shift that has one;
+  2. per section, today's hours come from the section's week plan
+     (weekplan.today_requests: the week's hours less what already ran this week
+     and less the preview's cycles on later days) — plan_from_week. A section
+     with no plan gets no rows; a Draft plan is used and the sheet says so;
+  3. per section, place those cycles on the section pump's lanes inside that
+     day's run windows (engine/weekly.place); kept cycles keep their lane time;
+  4. the water balance is only a check: balance_flags writes a disagreement onto
+     the plan's rows and never changes the hours. A balance failure is logged and
+     the sheet is still written.
 
 A section whose pump has no Irrigation Pump Profile uses the settings' default run
-window, and all such sections share one queue: an unknown pump might be one pump, so
-running them concurrently could over-draw it. Every row carries the reason.
+window as its own queue, "<section> pump". Every row carries the reason.
 """
 
 import datetime
@@ -22,9 +25,16 @@ from upande_irrigation.api import balance as BA
 from upande_irrigation.engine import runsheet as R
 
 KEEP = ("Running", "Done", "Partial", "Skipped")
-DEFAULT_PUMP = "Default pump (no Pump Profile)"
+USES_PUMP = ("Planned", "Running", "Done", "Partial")
+COUNTED = ("Running", "Done", "Partial")
 INTAKE = "Reservoir intake"
 FULL_REBUILD_GAP_DAYS = 14
+NO_SHIFTS = "no shifts set up"
+NOT_APPROVED = "plan not approved — computed figures used"
+NO_SECTION = "shifts with no section (set Section on the shift rows) — not planned"
+DUE_FLAG = "blocks are due by the water balance but the plan gives no hours"
+WET_FLAG = "blocks are wet by the water balance (<50 % of RAW)"
+WET_FRACTION = 0.5
 
 
 def _settings():
@@ -54,15 +64,22 @@ def _pump_profiles(farm):
 
 def pumps(farm):
 	"""{section warehouse: {pump, flow, windows(rows), rest_dates, source}} from the
-	farm's section pumps. A blank role is a section pump; a blank source, Reservoir."""
+	farm's section pumps. A blank role is a section pump; a blank source, Reservoir.
+	A profile with no pump name is "<section> pump", like a section with no profile."""
 	out = {}
 	for p in _pump_profiles(farm):
 		if p.pump_role == INTAKE or not p.irrigation_section:
 			continue
-		out[p.irrigation_section] = {"pump": p.pump_name or p.name, "flow": float(p.pump_flow_rate_m3_per_hr or 0),
+		out[p.irrigation_section] = {"pump": section_pump(p.irrigation_section, p.pump_name), "flow": float(p.pump_flow_rate_m3_per_hr or 0),
 		                             "windows": p.windows, "rest_dates": p.rest_dates or "",
 		                             "source": p.water_source or "Reservoir"}
 	return out
+
+
+def section_pump(section, pump_name=None):
+	"""The pump key a section's cycles queue on: its profile's pump name, else
+	"<section> pump" — one queue per section, never shared between sections."""
+	return pump_name or f"{section} pump"
 
 
 def intake(farm):
@@ -88,7 +105,9 @@ def _ensure_balance(farm, date):
 
 
 def plan(farm, date, skip_shifts=()):
-	"""The requests for (farm, date), without saving anything.
+	"""What the water balance alone would ask for (farm, date), without saving
+	anything. The sheet's hours come from the week plan; this is only the check
+	balance_flags compares against.
 
 	Shifts are sized most urgent first. A block that belongs to two shifts (ten
 	Lokitela blocks do) is credited with the water the first shift will give it,
@@ -124,10 +143,9 @@ def plan(farm, date, skip_shifts=()):
 			if prof["flow"] and flow > prof["flow"]:
 				reasons.append(f"shift emitter flow {flow:.0f} m³/h exceeds the pump's {prof['flow']:.0f} m³/h")
 		else:
-			pump = DEFAULT_PUMP
-			windows[pump] = R.windows_for_date(date, [{"day": "Every day", "start_time": cfg["default_window_start"],
-			                                           "end_time": cfg["default_window_end"]}])
-			reasons.append("no Pump Profile for this section — default run window, one shared queue")
+			pump = section_pump(section)
+			windows[pump] = R.windows_for_date(date, _default_window(cfg))
+			reasons.append("no Pump Profile for this section — default run window")
 		if any(m["stale_weather"] for m in mine):
 			reasons.append("weather is estimated — no reading for 3+ days")
 		defaulted = sorted({f for m in mine for f in m["using_defaults"] if f in ("soil_texture", "planting_year", "emitter_flow_lph")})
@@ -181,49 +199,213 @@ def apply_supply_check(sheet):
 	sheet.supply_warning = check["warning"] or check["note"]
 
 
+def _default_window(cfg):
+	return [{"day": "Every day", "start_time": cfg["default_window_start"], "end_time": cfg["default_window_end"]}]
+
+
+def _plans(farm, date):
+	"""({section: plan or None}, notes) for the farm's sections with active shifts."""
+	from upande_irrigation.api import weekplan as WP
+
+	by_section, blank = WP._farm_sections(farm)
+	notes = [NO_SECTION] if blank else []
+	if not by_section and not blank:
+		notes.append(NO_SHIFTS)
+	return {sec: WP.plan_for(sec, date) for sec in sorted(by_section)}, notes
+
+
+def _row_section(r):
+	from upande_irrigation import shifts as S
+
+	return r.get("section") or S.section_of(r.get("shift"))
+
+
+def _counted(farm, plan, date, kept):
+	"""{shift: hours} already run in the plan's week: the sheets from Monday up to
+	the day before `date` (Done/Partial at their actual hours, Running at its
+	planned hours) plus today's kept rows."""
+	rows = frappe.db.sql(
+		"""
+		SELECT r.shift, r.status, r.planned_hours, r.actual_hours
+		FROM `tabIrrigation Run` r
+		INNER JOIN `tabIrrigation Run Sheet` s ON s.name = r.parent
+		WHERE r.parenttype = 'Irrigation Run Sheet' AND s.farm = %(farm)s
+		  AND s.date >= %(monday)s AND s.date < %(date)s AND r.status IN %(counted)s
+		""",
+		{"farm": farm, "monday": plan.week_start, "date": date, "counted": COUNTED},
+		as_dict=True,
+	)
+	out = {}
+	for r in [*rows, *kept]:
+		if r.get("status") not in COUNTED:
+			continue
+		if r.get("status") == "Running":
+			h = float(r.get("planned_hours") or 0)
+		else:
+			h = float(r.get("actual_hours") or 0) or float(r.get("planned_hours") or 0)
+		out[r.get("shift")] = out.get(r.get("shift"), 0.0) + h
+	return out
+
+
+def plan_from_week(farm, date, skip_shifts=(), kept=None):
+	"""(rows, notes): today's Irrigation Run rows from each section's week plan,
+	placed on the section pump's lanes, and the notes for the sheet's summary.
+
+	`kept`: the sheet's rows the operator acted on (default: read from the saved
+	sheet). Their shifts are in `skip_shifts`; their time stays busy on their lane."""
+	from upande_irrigation.api import weekplan as WP
+	from upande_irrigation.engine import weekly as W
+
+	date = frappe.utils.getdate(date)
+	if kept is None:
+		name = frappe.db.get_value("Irrigation Run Sheet", {"farm": farm, "date": date})
+		kept = [r for r in (frappe.get_doc("Irrigation Run Sheet", name).runs if name else [])
+		        if r.shift in set(skip_shifts)]
+	kept = [r.as_dict() if hasattr(r, "as_dict") else r for r in kept]
+	cfg = _settings()
+	plans, notes = _plans(farm, date)
+	pump_of = pumps(farm)
+	now = frappe.utils.now_datetime()
+	not_before = now if date == now.date() else None
+	rows = []
+	for section, plan in plans.items():
+		if not plan:
+			notes.append(f"no week plan for {section}")
+			continue
+		reasons = []
+		if plan.status != "Approved":
+			if not plan.not_approved_used:
+				plan.db_set("not_approved_used", 1)
+			notes.append(f"{section}: {NOT_APPROVED}")
+			reasons.append(NOT_APPROVED)
+		prof = pump_of.get(section)
+		pump = prof["pump"] if prof else section_pump(section)
+		if prof:
+			windows = R.windows_for_date(date, prof["windows"], prof["rest_dates"])
+		else:
+			windows = R.windows_for_date(date, _default_window(cfg))
+			reasons.append("no Pump Profile for this section — default run window")
+		lanes = WP.lanes_for(farm, section)
+		mine = [r for r in kept if _row_section(r) == section]
+		requests = [r for r in WP.today_requests(plan, date, _counted(farm, plan, date, mine))
+		            if r["shift"] not in skip_shifts]
+		if not requests:
+			continue
+		# A kept row's lane is clamped into the section's lanes now: a lane past
+		# them would otherwise open a phantom extra lane in the placement.
+		busy = [(frappe.utils.get_datetime(r["planned_start"]), frappe.utils.get_datetime(r["planned_end"]),
+		         min(max(int(r.get("lane") or 1), 1), lanes))
+		        for r in mine if r.get("planned_start") and r.get("planned_end") and r.get("status") in USES_PUMP]
+		placed = W.place([{"shift": r["shift"], "cycle_hours": r["cycle_hours"]} for r in requests],
+		                 windows, lanes, cfg["cycle_rest_hours"], busy=busy, not_before=not_before)
+		count = {r["shift"]: len(r["cycle_hours"]) for r in requests}
+		for p in placed:
+			why = list(reasons)
+			if p["status"] != W.PLACED:
+				why.append("no run window for this pump today" if not windows else "the pump's run windows are full today")
+			rows.append({
+				"shift": p["shift"], "section": section, "week_plan": plan.name, "pump": pump, "kind": "Due",
+				"cycle_no": p["cycle_no"], "cycles": count[p["shift"]], "lane": p["lane"],
+				"planned_start": p["planned_start"], "planned_end": p["planned_end"],
+				"planned_hours": p["planned_hours"], "status": p["status"], "reason": "; ".join(why),
+			})
+	rows.sort(key=lambda r: (r["section"], r["planned_start"] or datetime.datetime.max, r["lane"] or 0, r["shift"]))
+	return rows, notes
+
+
+def balance_flags(farm, date, rows):
+	"""{shift: flag} where the water balance disagrees with the plan. `rows`:
+	[{shift, hours (the plan's week hours), today_hours (placed today)}]. Never
+	changes hours.
+
+	- the balance says Due but the plan gives the shift 0 h this week;
+	- the plan waters the shift today but its blocks are all below 50 % of RAW."""
+	due = {r["shift"] for reqs in plan(farm, date)[0].values() for r in reqs if r["kind"] == "Due"}
+	st = BA.state(farm, as_of=date)
+	members = BA.shift_members()
+	out = {}
+	for r in rows:
+		shift = r["shift"]
+		mine = [st[b] for b in members.get(shift, []) if b in st]
+		if float(r.get("hours") or 0) <= 0 and shift in due:
+			out[shift] = DUE_FLAG
+		elif (float(r.get("today_hours") or 0) > 0 and mine
+		      and all(float(m["raw_mm"] or 0) > 0 and float(m["depletion_mm"] or 0) < WET_FRACTION * float(m["raw_mm"]) for m in mine)):
+			out[shift] = WET_FLAG
+	return out
+
+
+def _balance_check(farm, date, rows):
+	"""Bring the balance up to date and write balance_flags onto the plans' rows.
+	A failure here is logged and skipped: the balance never stops the sheet."""
+	frappe.db.savepoint("irr_balance_check")
+	try:
+		_ensure_balance(farm, date)
+		plans = [p for p in _plans(farm, date)[0].values() if p]
+		today = {}
+		for r in rows:
+			if r["status"] == "Planned":
+				today[r["shift"]] = today.get(r["shift"], 0.0) + float(r["planned_hours"] or 0)
+		flags = balance_flags(farm, date, [{"shift": r.shift, "hours": r.hours, "today_hours": today.get(r.shift, 0.0)}
+		                                    for p in plans for r in p.rows])
+		for p in plans:
+			changed = False
+			for r in p.rows:
+				flag = flags.get(r.shift, "")
+				if (r.balance_flag or "") != flag:
+					r.balance_flag, changed = flag, True
+			if changed:
+				p.save(ignore_permissions=True)
+	except Exception:
+		frappe.db.rollback(save_point="irr_balance_check")
+		frappe.log_error(title="Upande Irrigation — run sheet balance check failed", message=frappe.get_traceback())
+
+
 @frappe.whitelist(methods=["POST"])
 def generate(farm=None, date=None):
 	"""Create or refresh the farm's run sheet for `date` (default today)."""
 	frappe.only_for(("System Manager", "Agriculture Manager", "Irrigation User"))
 	date = frappe.utils.getdate(date) if date else frappe.utils.getdate()
-	farms = [farm] if farm else _balance_farms()
+	farms = [farm] if farm else _sheet_farms()
 	out = []
 	for f in farms:
-		_ensure_balance(f, date)
 		name = frappe.db.get_value("Irrigation Run Sheet", {"farm": f, "date": date})
 		sheet = frappe.get_doc("Irrigation Run Sheet", name) if name else frappe.new_doc("Irrigation Run Sheet")
 		if not name:
 			sheet.farm, sheet.date, sheet.status = f, date, "Issued"
 		# A shift the operator has touched keeps ALL its rows (its remaining
-		# cycles too) and is not re-planned; its placed time is busy for the pump.
+		# cycles too) and is not re-planned; its placed time is busy on its lane.
 		acted = {r.shift for r in sheet.get("runs") or [] if r.status in KEEP}
 		kept = [r for r in sheet.get("runs") or [] if r.shift in acted]
-		busy = {}
-		for r in kept:
-			if r.planned_start and r.planned_end and r.status in ("Planned", "Running", "Done", "Partial"):
-				busy.setdefault(r.pump, []).append((frappe.utils.get_datetime(r.planned_start), frappe.utils.get_datetime(r.planned_end)))
-		requests, windows, cfg = plan(f, date, skip_shifts=acted)
-		now = frappe.utils.now_datetime()
-		rows = R.place(requests, windows, cfg, busy=busy, not_before=now if date == now.date() else None)
+		rows, notes = plan_from_week(f, date, skip_shifts=acted, kept=kept)
+		_balance_check(f, date, rows)
 		sheet.set("runs", [])
 		for r in kept:
 			sheet.append("runs", r.as_dict())
-		for r in sorted(rows, key=lambda x: (x["pump"], x["planned_start"] or datetime.datetime.max, x["shift"])):
+		for r in rows:
 			sheet.append("runs", r)
 		planned = [r for r in rows if r["status"] == "Planned"]
 		unplaced = [r for r in rows if r["status"] == "Not placed"]
 		apply_supply_check(sheet)
 		sheet.generated_at = frappe.utils.now_datetime()
-		sheet.summary = (
+		sheet.summary = "; ".join([
 			f"{len({r['shift'] for r in planned})} shifts in {len(planned)} cycles, "
-			f"{sum(r['planned_hours'] for r in planned):.1f} h planned"
-			+ (f"; {len(unplaced)} not placed ({sum(r['planned_hours'] for r in unplaced):.1f} h)" if unplaced else "")
-			+ (f"; {len(kept)} already acted on kept" if kept else "")
-		)
+			f"{sum(r['planned_hours'] for r in planned):.1f} h planned",
+			*([f"{len(unplaced)} not placed ({sum(r['planned_hours'] for r in unplaced):.1f} h)"] if unplaced else []),
+			*([f"{len(kept)} already acted on kept"] if kept else []),
+			*notes,
+		])
 		sheet.save(ignore_permissions=True)
 		out.append({"farm": f, "run_sheet": sheet.name, "summary": sheet.summary})
 	frappe.db.commit()
 	return out
+
+
+def _sheet_farms():
+	"""Farms with a water balance or with active shifts: either can have a sheet."""
+	from upande_irrigation.api import weekplan as WP
+
+	return sorted(set(_balance_farms()) | set(WP._shift_farms()))
 
 
 def _balance_farms():
@@ -343,7 +525,7 @@ def week(farm=None, date=None):
 				cells.append({"date": days[k], "due": bool(due), "hours": round(hours, 1),
 				              "depletion_pct": round(100 * ds[worst["block"]] / worst["taw_mm"], 0) if worst["taw_mm"] else 0})
 			section = mine[0]["section"]
-			pump = (pump_of.get(section) or {}).get("pump") or DEFAULT_PUMP
+			pump = (pump_of.get(section) or {}).get("pump") or section_pump(section)
 			for c in cells:
 				load.setdefault(pump, {}).setdefault(c["date"], 0.0)
 				load[pump][c["date"]] += c["hours"]
@@ -354,7 +536,7 @@ def week(farm=None, date=None):
 			prof = next((p for p in pump_of.values() if p["pump"] == pump), None)
 			for d in days:
 				dd = frappe.utils.getdate(d)
-				rows = prof["windows"] if prof else [{"day": "Every day", "start_time": cfg["default_window_start"], "end_time": cfg["default_window_end"]}]
+				rows = prof["windows"] if prof else _default_window(cfg)
 				w = R.windows_for_date(dd, rows, prof["rest_dates"] if prof else "")
 				capacity.setdefault(pump, {})[d] = round(sum((b - a).total_seconds() for a, b in w) / 3600.0, 1)
 		out.append({"farm": f, "days": days, "shifts": shifts, "load": load, "capacity": capacity})

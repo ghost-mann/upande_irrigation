@@ -94,3 +94,8 @@ class TestPlace(FrappeTestCase):
 		self.assertEqual(rows[0]["planned_start"], at(9))
 		rows = W.place([sh("A", 1, 4)], [win()], 1, 2, not_before=at(15))
 		self.assertEqual(rows[0]["status"], "Not placed")
+
+	def test_cycle_hours_list_is_honoured(self):
+		rows = W.place([{"shift": "A", "cycles": 9, "hours_per_cycle": 9, "cycle_hours": [3, 1.5]}], [win()], 1, 2)
+		self.assertEqual([(r["cycle_no"], r["planned_hours"], r["planned_start"], r["planned_end"]) for r in rows],
+		                 [(1, 3, at(6), at(9)), (2, 1.5, at(11), at(12, 0) + datetime.timedelta(minutes=30))])

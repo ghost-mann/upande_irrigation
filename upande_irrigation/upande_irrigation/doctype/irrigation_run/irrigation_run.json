@@ -12,6 +12,7 @@
   "kind",
   "cycle_no",
   "cycles",
+  "lane",
   "cb_plan",
   "planned_start",
   "planned_end",
@@ -67,6 +68,13 @@
    "fieldname": "cycles",
    "fieldtype": "Int",
    "label": "Of",
+   "read_only": 1
+  },
+  {
+   "description": "The pump's lane (one of the shifts it can feed at once) this cycle was placed on.",
+   "fieldname": "lane",
+   "fieldtype": "Int",
+   "label": "Lane",
    "read_only": 1
   },
   {
@@ -167,7 +175,7 @@
   }
  ],
  "links": [],
- "modified": "2026-09-28 06:00:00.000000",
+ "modified": "2026-12-12 11:20:00.000000",
  "modified_by": "Administrator",
  "module": "Upande Irrigation",
  "name": "Irrigation Run",

@@ -1,0 +1,210 @@
+"""The daily run sheet takes its hours from the section's week plan.
+
+Locks out: a sheet sized by the water balance instead of the plan; a Draft plan
+used without saying so; regenerating over a cycle the operator ran; sections
+without a Pump Profile sharing one queue; the balance check changing hours.
+"""
+
+import datetime
+from unittest.mock import patch
+
+import frappe
+from frappe.tests.utils import FrappeTestCase
+
+from upande_irrigation import setup
+from upande_irrigation.api import runsheet as RS
+from upande_irrigation.api import weekplan as WP
+from upande_irrigation.tests.helpers import NoCommit, make_farm, make_warehouse
+
+FARM = "_Test RSW Farm"
+EMPTY_FARM = "_Test RSW Empty Farm"
+WEEK = "2026-12-07"
+MONDAY = datetime.date(2026, 12, 7)
+SATURDAY = datetime.date(2026, 12, 5)
+ET = (4.275, 3.8, 5.225, 4.75, 3.325, 4.275, 4.75)
+D = datetime.datetime
+
+
+def _shift_row(shift, block, section, active=1):
+	frappe.get_doc({"doctype": "Irrigation Shift Block", "parent": "Irrigation Scheduler", "parenttype": "Irrigation Scheduler",
+	                "parentfield": "shift_blocks", "shift": shift, "block": block, "farm": FARM, "section": section,
+	                "is_active": active, "application_rate_mm_hr": 2.34, "irrigation_coverage": 59}).db_insert()
+
+
+class TestRunSheetFromWeekPlan(NoCommit, FrappeTestCase):
+	@classmethod
+	def setUpClass(cls):
+		super().setUpClass()
+		setup.ensure_agronomy_defaults()
+		for k, v in (("et_crop_coefficient", 0.65), ("min_weather_days", 7), ("default_open_shifts", 2),
+		             ("auto_cycle_threshold_hrs", 5), ("cycles_when_below_threshold", 1),
+		             ("cycles_when_above_threshold", 2), ("cycle_rest_hours", 2),
+		             ("default_window_start", "06:00:00"), ("default_window_end", "18:00:00"),
+		             ("balance_start_date", "2026-11-01")):
+			frappe.db.set_single_value("Irrigation Settings", k, v)
+		frappe.clear_document_cache("Irrigation Settings", "Irrigation Settings")
+		frappe.local._irr_agronomy = None
+		make_farm(FARM)
+		make_farm(EMPTY_FARM)
+		cls.section = make_warehouse("_TRW_SECTION", is_group=1, farm=FARM)
+		cls.other = make_warehouse("_TRX_SECTION", is_group=1, farm=FARM)
+		cls.blocks = [make_warehouse(f"_TRW Block {i}", parent=cls.section, farm=FARM) for i in (1, 2, 3)]
+		cls.other_block = make_warehouse("_TRX Block 1", parent=cls.other, farm=FARM)
+		for b in [*cls.blocks, cls.other_block]:
+			if not frappe.db.exists("Irrigation Block Profile", {"block": b}):
+				frappe.get_doc({"doctype": "Irrigation Block Profile", "block": b, "area_ha": 2, "tree_count": 500}).insert(ignore_permissions=True)
+		frappe.db.delete("Irrigation Shift Block", {"shift": ["like", "\\_TR_ - SHIFT %"]})
+		for i, b in enumerate(cls.blocks):
+			_shift_row(f"_TRW - SHIFT {i + 1}", b, cls.section)
+		_shift_row("_TRX - SHIFT 1", cls.other_block, cls.other)
+		frappe.db.delete("Weather Reading", {"farm": FARM})
+		day = datetime.date(2026, 11, 1)
+		while day < MONDAY:  # a dry spell: by Monday the balance says every block is due
+			r = frappe.get_doc({"doctype": "Weather Reading", "farm": FARM, "date": day, "rainfall_mm": 0, "pan_cups": 14,
+			                    "minimum_temperature": 12, "maximum_temperature": 29}).insert(ignore_permissions=True)
+			k = (day - datetime.date(2026, 11, 28)).days
+			if 0 <= k < 7:
+				frappe.db.set_value("Weather Reading", r.name, "et_crop", ET[k])
+			day += datetime.timedelta(days=1)
+		for s in (cls.section, cls.other):
+			frappe.db.delete("Irrigation Season Stage", {"section": s})
+			frappe.get_doc({"doctype": "Irrigation Season Stage", "farm": FARM, "section": s, "stage": "Flowering → fruit expansion",
+			                "stage_pct": 100, "from_date": "2026-01-01"}).insert(ignore_permissions=True)
+
+	def setUp(self):
+		frappe.db.savepoint("rsw")
+		self._today = patch.object(WP, "_today", return_value=SATURDAY)
+		self._today.start()
+		WP.generate(FARM, WEEK)
+
+	def tearDown(self):
+		self._today.stop()
+		frappe.db.rollback(save_point="rsw")
+		frappe.clear_document_cache("Irrigation Settings", "Irrigation Settings")
+
+	def plan(self, section=None):
+		return frappe.get_doc("Irrigation Week Plan", frappe.db.get_value(
+			"Irrigation Week Plan", {"section": section or self.section, "week_start": WEEK}))
+
+	def sheet(self, farm=FARM, day=MONDAY):
+		return frappe.get_doc("Irrigation Run Sheet", frappe.db.get_value("Irrigation Run Sheet", {"farm": farm, "date": day}))
+
+	def approve_all(self):
+		for s in (self.section, self.other):
+			WP.approve(self.plan(s).name)
+
+	def test_today_rows_come_from_approved_plan(self):
+		self.approve_all()
+		plan = self.plan()
+		RS.generate(FARM, MONDAY)
+		runs = [r for r in self.sheet().runs if r.section == self.section]
+		# to the minute: the preview's hours are rounded to 4 places, today's last
+		# piece is the exact remainder, so starts drift by under a second (and two
+		# equally free lanes may swap)
+		minute = lambda v: frappe.utils.get_datetime(v).replace(second=0, microsecond=0)  # noqa: E731
+		preview = sorted((c.shift, minute(c.planned_start), round(c.planned_hours, 2))
+		                 for c in plan.cycles if c.status == "Planned" and frappe.utils.get_datetime(c.planned_start).date() == MONDAY)
+		self.assertTrue(preview)
+		got = sorted((r.shift, minute(r.planned_start), round(r.planned_hours, 2)) for r in runs if r.status == "Planned")
+		self.assertEqual(got, preview)
+		self.assertEqual({r.lane for r in runs}, {1, 2})
+		for r in runs:
+			self.assertEqual(r.week_plan, plan.name)
+			self.assertEqual(r.kind, "Due")
+			self.assertEqual(r.pump, f"{self.section} pump")
+		self.assertNotIn("not approved", self.sheet().summary)
+		self.assertFalse(frappe.db.get_value("Irrigation Week Plan", plan.name, "not_approved_used"))
+
+	def test_unapproved_plan_used_and_flagged_on_monday(self):
+		plan = self.plan()
+		self.assertEqual(plan.status, "Draft")
+		RS.generate(FARM, MONDAY)
+		sheet = self.sheet()
+		self.assertTrue([r for r in sheet.runs if r.week_plan == plan.name and r.status == "Planned"])
+		self.assertEqual(frappe.db.get_value("Irrigation Week Plan", plan.name, "not_approved_used"), 1)
+		self.assertIn("plan not approved", sheet.summary)
+
+	def test_regenerate_keeps_acted_rows(self):
+		self.approve_all()
+		RS.generate(FARM, MONDAY)
+		sheet = self.sheet()
+		first = next(r for r in sheet.runs if r.section == self.section and r.status == "Planned")
+		RS.set_status(first.name, "Done")
+		RS.generate(FARM, MONDAY)
+		runs = self.sheet().runs
+		kept = next(r for r in runs if r.name == first.name)
+		self.assertEqual((kept.status, kept.lane), ("Done", first.lane))
+		a0, a1 = frappe.utils.get_datetime(kept.planned_start), frappe.utils.get_datetime(kept.planned_end)
+		for r in runs:
+			if r.name == kept.name or r.section != self.section or r.lane != kept.lane or not r.planned_start:
+				continue
+			b0, b1 = frappe.utils.get_datetime(r.planned_start), frappe.utils.get_datetime(r.planned_end)
+			self.assertTrue(b1 <= a0 or b0 >= a1, (r.shift, b0, b1, a0, a1))
+		# the Done shift is not re-planned: its rows are exactly the ones it had
+		self.assertEqual({r.name for r in runs if r.shift == first.shift}, {r.name for r in sheet.runs if r.shift == first.shift})
+
+	def test_done_hours_earlier_in_the_week_are_counted(self):
+		self.approve_all()
+		RS.generate(FARM, MONDAY)
+		for r in self.sheet().runs:
+			if r.status == "Planned":
+				RS.set_status(r.name, "Done")
+		tuesday = MONDAY + datetime.timedelta(days=1)
+		plan = self.plan()
+		expected = {(c.shift, round(c.planned_hours, 2)) for c in plan.cycles
+		            if c.status == "Planned" and frappe.utils.get_datetime(c.planned_start).date() == tuesday}
+		RS.generate(FARM, tuesday)
+		got = {(r.shift, round(r.planned_hours, 2)) for r in self.sheet(day=tuesday).runs
+		       if r.section == self.section and r.status == "Planned"}
+		self.assertEqual(got, expected)
+
+	def test_farm_without_shifts_says_so(self):
+		RS.generate(EMPTY_FARM, MONDAY)
+		sheet = self.sheet(EMPTY_FARM)
+		self.assertFalse(sheet.runs)
+		self.assertIn("no shifts set up", sheet.summary)
+
+	def test_section_without_plan_gets_no_rows(self):
+		frappe.delete_doc("Irrigation Week Plan", self.plan(self.other).name, force=True, ignore_permissions=True)
+		RS.generate(FARM, MONDAY)
+		sheet = self.sheet()
+		self.assertFalse([r for r in sheet.runs if r.section == self.other])
+		self.assertTrue([r for r in sheet.runs if r.section == self.section])
+		self.assertIn(f"no week plan for {self.other}", sheet.summary)
+
+	def test_balance_flag_written_to_plan_row(self):
+		plan = self.plan()
+		WP.save_rows(plan.name, [{"shift": "_TRW - SHIFT 2", "hours": 0, "cycles": 0, "hours_per_cycle": 0}])
+		WP.approve(plan.name)
+		before = {r.shift: (r.hours, r.cycles) for r in self.plan().rows}
+		RS.generate(FARM, MONDAY)
+		rows = {r.shift: r for r in self.plan().rows}
+		self.assertEqual(rows["_TRW - SHIFT 2"].balance_flag, "blocks are due by the water balance but the plan gives no hours")
+		self.assertFalse(rows["_TRW - SHIFT 1"].balance_flag)
+		self.assertEqual({s: (r.hours, r.cycles) for s, r in rows.items()}, before)
+		self.assertFalse([r for r in self.sheet().runs if r.shift == "_TRW - SHIFT 2"])
+
+	def test_wet_blocks_flagged_when_plan_waters_them(self):
+		st = {b: {"depletion_mm": 1, "raw_mm": 10, "taw_mm": 20, "mean_etc_mm": 0, "trigger_day": 9, "rate_mm_hr": 2,
+		          "application_efficiency": 0.9, "label": b} for b in self.blocks}
+		with patch.object(RS.BA, "state", return_value=st):
+			flags = RS.balance_flags(FARM, MONDAY, [{"shift": "_TRW - SHIFT 1", "hours": 5, "today_hours": 2},
+			                                        {"shift": "_TRW - SHIFT 2", "hours": 5, "today_hours": 0}])
+		self.assertEqual(flags, {"_TRW - SHIFT 1": "blocks are wet by the water balance (<50 % of RAW)"})
+
+	def test_a_balance_failure_does_not_stop_the_sheet(self):
+		self.approve_all()
+		with patch.object(RS, "balance_flags", side_effect=RuntimeError("balance broke")):
+			RS.generate(FARM, MONDAY)
+		self.assertTrue([r for r in self.sheet().runs if r.status == "Planned"])
+
+	def test_sections_without_pump_profile_are_separate_queues(self):
+		self.approve_all()
+		RS.generate(FARM, MONDAY)
+		runs = [r for r in self.sheet().runs if r.status == "Planned"]
+		six = D(2026, 12, 7, 6)
+		for section in (self.section, self.other):
+			mine = [r for r in runs if r.section == section]
+			self.assertTrue(mine, section)
+			self.assertEqual({r.pump for r in mine}, {f"{section} pump"})
+			self.assertIn(six, [frappe.utils.get_datetime(r.planned_start) for r in mine])

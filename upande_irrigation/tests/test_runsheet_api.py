@@ -2,7 +2,10 @@
 
 Locks out: regenerating wiping cycles the operator already marked; re-planning a
 shift that already ran today; a Partial without hours or a Skip without a reason;
-a pump profile's windows ignored.
+a pump profile's windows ignored; a section with no week plan given rows anyway.
+
+The sheet's hours come from the section's week plan (an Approved plan for DAY's
+week, no preview cycles, so the whole week's hours are asked for on DAY).
 """
 
 import datetime
@@ -15,7 +18,10 @@ from upande_irrigation.api import runsheet as RS
 from upande_irrigation.tests.helpers import NoCommit, make_farm, make_warehouse
 
 FARM = "_Test RS Farm"
-DAY = "2026-07-20"
+DAY = "2026-07-20"  # a Monday
+NEXT_WEEK = "2026-07-27"
+# shift → (hours, cycles, hours per cycle) in the week plan
+PLAN = {"_TRS - SHIFT 1": (4, 2, 2), "_TRS - SHIFT 2": (2, 1, 2), "_TRS - SHIFT 3": (1.5, 1, 1.5)}
 
 
 class TestRunSheet(NoCommit, FrappeTestCase):
@@ -36,10 +42,14 @@ class TestRunSheet(NoCommit, FrappeTestCase):
 			                "rainfall_mm": 0, "pan_cups": 14, "minimum_temperature": 12, "maximum_temperature": 29}).insert(ignore_permissions=True)
 		for i, b in enumerate(cls.blocks):
 			frappe.get_doc({"doctype": "Irrigation Shift Block", "parent": "Irrigation Scheduler", "parenttype": "Irrigation Scheduler",
-			                "parentfield": "shift_blocks", "shift": f"_TRS - SHIFT {i + 1}", "block": b, "farm": FARM, "is_active": 1}).db_insert()
+			                "parentfield": "shift_blocks", "shift": f"_TRS - SHIFT {i + 1}", "block": b, "farm": FARM,
+			                "section": cls.section, "is_active": 1}).db_insert()
 		frappe.get_doc({"doctype": "Irrigation Pump Profile", "farm": FARM, "irrigation_section": cls.section, "pump_name": "_TRS Pump",
-		                "pump_flow_rate_m3_per_hr": 100,
+		                "pump_flow_rate_m3_per_hr": 100, "max_open_shifts": 2,
 		                "run_windows": [{"day": "Every day", "start_time": "06:00:00", "end_time": "14:00:00"}]}).insert(ignore_permissions=True)
+		frappe.get_doc({"doctype": "Irrigation Week Plan", "farm": FARM, "section": cls.section, "week_start": DAY, "status": "Approved",
+		                "rows": [{"shift": s, "hours": h, "computed_hours": h, "cycles": c, "hours_per_cycle": e}
+		                         for s, (h, c, e) in PLAN.items()]}).insert(ignore_permissions=True)
 
 	def sheet(self):
 		return frappe.get_doc("Irrigation Run Sheet", frappe.db.get_value("Irrigation Run Sheet", {"farm": FARM, "date": DAY}))
@@ -48,8 +58,12 @@ class TestRunSheet(NoCommit, FrappeTestCase):
 		RS.generate(FARM, DAY)
 		planned = [r for r in self.sheet().runs if r.status == "Planned"]
 		self.assertTrue(planned)
+		# every cycle the plan asks for, whatever earlier tests in this class ticked
+		self.assertEqual(sorted((r.shift, r.planned_hours) for r in self.sheet().runs),
+		                 sorted((s, e) for s, (_h, c, e) in PLAN.items() for _ in range(c)))
 		for r in planned:
 			self.assertEqual(r.pump, "_TRS Pump")
+			self.assertIn(r.lane, (1, 2))
 			self.assertGreaterEqual(frappe.utils.get_datetime(r.planned_start), frappe.utils.get_datetime(f"{DAY} 06:00:00"))
 			self.assertLessEqual(frappe.utils.get_datetime(r.planned_end), frappe.utils.get_datetime(f"{DAY} 14:00:00"))
 
@@ -72,8 +86,7 @@ class TestRunSheet(NoCommit, FrappeTestCase):
 		RS.generate(FARM, DAY)
 		sheet = self.sheet()
 		multi = [r for r in sheet.runs if (r.cycles or 1) > 1]
-		if not multi:
-			self.skipTest("no multi-cycle shift in this fixture")
+		self.assertTrue(multi)
 		first = next(r for r in multi if r.cycle_no == 1)
 		siblings = {r.name for r in sheet.runs if r.shift == first.shift}
 		RS.set_status(first.name, "Done")
@@ -85,12 +98,20 @@ class TestRunSheet(NoCommit, FrappeTestCase):
 		first = self.sheet().runs[0]
 		RS.set_status(first.name, "Running")
 		RS.generate(FARM, DAY)
-		# Skipped cycles free their slot; only cycles that use the pump count.
-		spans = sorted((frappe.utils.get_datetime(r.planned_start), frappe.utils.get_datetime(r.planned_end))
-		               for r in self.sheet().runs if r.planned_start and r.pump == first.pump
-		               and r.status in ("Planned", "Running", "Done", "Partial"))
-		for (a0, a1), (b0, b1) in zip(spans, spans[1:]):
-			self.assertLessEqual(a1, b0)
+		# Skipped cycles free their slot; only cycles that use the pump count. The
+		# pump feeds max_open_shifts at once, so no two cycles overlap on one lane.
+		for lane in (1, 2):
+			spans = sorted((frappe.utils.get_datetime(r.planned_start), frappe.utils.get_datetime(r.planned_end))
+			               for r in self.sheet().runs if r.planned_start and r.pump == first.pump and r.lane == lane
+			               and r.status in ("Planned", "Running", "Done", "Partial"))
+			for (a0, a1), (b0, b1) in zip(spans, spans[1:]):
+				self.assertLessEqual(a1, b0)
+
+	def test_a_week_without_a_plan_gets_no_rows(self):
+		RS.generate(FARM, NEXT_WEEK)
+		sheet = frappe.get_doc("Irrigation Run Sheet", frappe.db.get_value("Irrigation Run Sheet", {"farm": FARM, "date": NEXT_WEEK}))
+		self.assertFalse(sheet.runs)
+		self.assertIn(f"no week plan for {self.section}", sheet.summary)
 
 	def test_partial_needs_hours_and_skip_needs_a_reason(self):
 		RS.generate(FARM, DAY)
