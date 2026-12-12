@@ -331,6 +331,7 @@ def save_rows(plan, rows, stage_pct=None):
 	if isinstance(rows, str):
 		rows = json.loads(rows)
 	doc = frappe.get_doc(PLAN, plan)
+	doc.check_permission("write")  # role gate above; this applies User Permissions (Farm)
 	settings = _settings()
 	if stage_pct not in (None, ""):
 		_override_stage(doc, frappe.utils.flt(stage_pct), settings)
@@ -414,6 +415,7 @@ def _override_stage(plan, stage_pct, settings):
 def approve(plan):
 	frappe.only_for(MANAGERS)
 	doc = frappe.get_doc(PLAN, plan)
+	doc.check_permission("write")  # role gate above; this applies User Permissions (Farm)
 	settings = _settings()
 	doc.update({"status": "Approved", "approved_by": frappe.session.user,
 	            "approved_at": frappe.utils.now_datetime(), "not_approved_used": 0})
@@ -432,8 +434,14 @@ def get(farm=None, week_start=None):
 	if farm:
 		filters["farm"] = farm
 	settings = _settings()
-	names = frappe.get_all(PLAN, filters=filters, fields=["name"], order_by="section asc")
-	return {"week_start": str(week_start), "plans": [_payload(frappe.get_doc(PLAN, n.name), settings) for n in names]}
+	# get_list, not get_all: the user's User Permissions (Farm) decide which plans show
+	names = frappe.get_list(PLAN, filters=filters, fields=["name"], order_by="section asc")
+	plans = []
+	for n in names:
+		doc = frappe.get_doc(PLAN, n.name)
+		doc.check_permission("read")
+		plans.append(_payload(doc, settings))
+	return {"week_start": str(week_start), "plans": plans}
 
 
 def plan_for(section, on):

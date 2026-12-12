@@ -128,6 +128,27 @@ class TestWeekPlanApi(NoCommit, FrappeTestCase):
 		self.assertEqual((run.status, run.planners_failed, run.shifts_attempted), ("Success", 0, 0))
 		self.assertEqual(run.summary, f"Week plans for {WEEK}: no farm has active shift rows — nothing to plan")
 
+	def test_user_permissions_on_farm_apply(self):
+		WP.generate(FARM, WEEK)
+		name = self.plan().name
+		other = make_farm("_Test WP Other Farm")
+		user = "_test_wp_other_farm_mgr@example.com"
+		if not frappe.db.exists("User", user):
+			frappe.get_doc({"doctype": "User", "email": user, "first_name": "WP", "send_welcome_email": 0,
+			                "user_type": "System User", "roles": [{"role": "Agriculture Manager"}]}).insert(ignore_permissions=True)
+		frappe.get_doc({"doctype": "User Permission", "user": user, "allow": "Farm", "for_value": other,
+		                "apply_to_all_doctypes": 1}).insert(ignore_permissions=True)
+		frappe.set_user(user)
+		try:
+			self.assertEqual(WP.get(FARM, WEEK)["plans"], [])
+			with self.assertRaises(frappe.PermissionError):
+				WP.save_rows(name, [{"shift": "_TWP - SHIFT 1", "hours": 1, "cycles": 1, "hours_per_cycle": 1}])
+			with self.assertRaises(frappe.PermissionError):
+				WP.approve(name)
+		finally:
+			frappe.set_user("Administrator")
+		self.assertEqual(self.plan().status, "Draft")
+
 	def test_short_weather_gives_zero_with_note(self):
 		frappe.db.delete("Weather Reading", {"name": ["in", self.readings[:2]]})
 		WP.generate(FARM, WEEK)
