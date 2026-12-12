@@ -336,7 +336,38 @@ def save_rows(plan, rows, stage_pct=None):
 	_relay(doc, settings, windows)
 	doc.save(ignore_permissions=True)
 	frappe.db.commit()
-	return _payload(doc, settings)
+	return {**_payload(doc, settings), **_refresh_today(doc)}
+
+
+TODAY_SAVEPOINT = "irr_weekplan_today"
+
+
+def _refresh_today(doc):
+	"""When the plan's week holds today, rebuild today's run sheet for its farm so
+	the edit or approval reaches it (acted-on rows are kept). Runs after the plan
+	is committed; a failure is logged and reported, never undoes the plan.
+
+	rebuild_balance first, then the savepoint: BA.rebuild COMMITs, which would
+	release a savepoint taken before it."""
+	today = _today()
+	start = frappe.utils.getdate(doc.week_start)
+	if not (start <= today <= start + datetime.timedelta(days=6)):
+		return {"today_updated": False, "today_note": ""}
+	RS.rebuild_balance(doc.farm, today)
+	frappe.db.savepoint(TODAY_SAVEPOINT)
+	try:
+		RS.build_sheet(doc.farm, today, rebuild=False)
+	except Exception:
+		trace = frappe.get_traceback()
+		try:
+			frappe.db.rollback(save_point=TODAY_SAVEPOINT)
+		except Exception:
+			pass  # the savepoint went with a commit; nothing of ours to undo
+		frappe.log_error(title="Upande Irrigation — today's run sheet after week plan change failed", message=trace)
+		return {"today_updated": False,
+		        "today_note": f"Plan saved, but today's run sheet ({today}) could not be updated — regenerate it on Today."}
+	frappe.db.commit()
+	return {"today_updated": True, "today_note": f"Today's run sheet ({today}) was rebuilt from this plan."}
 
 
 def _override_stage(plan, stage_pct, settings):
@@ -373,7 +404,7 @@ def approve(plan):
 	_relay(doc, settings, windows)
 	doc.save(ignore_permissions=True)
 	frappe.db.commit()
-	return _payload(doc, settings)
+	return {**_payload(doc, settings), **_refresh_today(doc)}
 
 
 @frappe.whitelist(methods=["GET"])

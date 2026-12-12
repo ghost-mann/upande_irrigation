@@ -18,7 +18,7 @@ import { pagehead, statusStrip, icon } from "./shell.js";
 /* Pure helpers live in their own module so node --test can load them. Carry
  * the page's ?v= token so a deploy is not served a stale copy (see shell.js). */
 const V = new URL(import.meta.url).search;
-const { rowTotals, capacityState, capacityPct, defaultWeekStart, mondayOf, cyclesByDay, reconcile } = await import(`./weekplan.js${V}`);
+const { rowTotals, capacityState, capacityPct, defaultWeekStart, mondayOf, cyclesByDay, reconcile, savedLine } = await import(`./weekplan.js${V}`);
 
 const MANAGERS = ["System Manager", "Agriculture Manager"];
 const CAP_TONE = { ok: "high", tight: "mid", over: "low" };
@@ -364,7 +364,8 @@ ${pagehead(
 		btn.disabled = true;
 		try {
 			const saved = await this.persist(card, plan);
-			this.status(saved ? `${plan.name} saved — preview re-laid.` : "Nothing changed.", "ok");
+			const line = saved ? savedLine(`${plan.name} saved — preview re-laid.`, saved) : { msg: "Nothing changed.", kind: "ok" };
+			this.status(line.msg, line.kind);
 			if (saved) this.replaceCard(card, saved);
 		} catch (err) {
 			this.status(`Could not save ${plan.name}: ${err.message}`);
@@ -379,7 +380,8 @@ ${pagehead(
 			/* unsaved figures are what the manager is approving: save them first */
 			await this.persist(card, plan);
 			const { data } = await this.ctx.api.post(`${M}approve`, { plan: plan.name });
-			this.status(`${plan.name} approved.`, "ok");
+			const line = savedLine(`${plan.name} approved.`, data);
+			this.status(line.msg, line.kind);
 			this.replaceCard(card, data);
 		} catch (err) {
 			this.status(`Could not approve ${plan.name}: ${err.message}`);

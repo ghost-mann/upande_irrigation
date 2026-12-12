@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { rowTotals, capacityState, defaultWeekStart, cyclesByDay, reconcile } from "../../public/js/dashboard/weekplan.js";
+import { rowTotals, capacityState, defaultWeekStart, cyclesByDay, reconcile, savedLine } from "../../public/js/dashboard/weekplan.js";
 
 test("rowTotals sums hours and cycles, tolerating blanks and strings", () => {
 	assert.deepEqual(rowTotals([]), { hours: 0, cycles: 0 });
@@ -85,4 +85,18 @@ test("reconcile: a blank edited field is not an edit", () => {
 	assert.equal(reconcile({ hours: "", cycles: 3, hours_per_cycle: 3 }, "hours"), null);
 	assert.equal(reconcile({ hours: 9, cycles: " ", hours_per_cycle: 3 }, "cycles"), null);
 	assert.equal(reconcile({ hours: 9, cycles: 3, hours_per_cycle: "" }, "hours_per_cycle"), null);
+});
+
+test("savedLine adds the one-line run-sheet note after a save or approve", () => {
+	assert.deepEqual(savedLine("WP-1 approved.", { today_updated: false, today_note: "" }), { msg: "WP-1 approved.", kind: "ok" });
+	assert.deepEqual(savedLine("WP-1 approved.", null), { msg: "WP-1 approved.", kind: "ok" });
+	assert.deepEqual(savedLine("WP-1 approved.", { today_updated: true, today_note: "Today's run sheet (2026-12-09) was rebuilt from this plan." }), {
+		msg: "WP-1 approved. Today's run sheet (2026-12-09) was rebuilt from this plan.",
+		kind: "ok",
+	});
+	/* the plan is saved but today's sheet is not: a warning, not an error */
+	assert.deepEqual(savedLine("WP-1 saved.", { today_updated: false, today_note: "could not be updated" }), {
+		msg: "WP-1 saved. could not be updated",
+		kind: "warn",
+	});
 });

@@ -252,3 +252,44 @@ class TestRunSheetFromWeekPlan(NoCommit, FrappeTestCase):
 			self.assertEqual(r.status, "Not placed")
 			self.assertIn("today's run window has already passed", r.reason)
 			self.assertNotIn("full", r.reason)
+
+	def test_short_weather_note_reaches_the_sheet(self):
+		frappe.db.delete("Weather Reading", {"farm": FARM, "date": ["in", ["2026-11-28", "2026-11-29"]]})
+		WP.generate(FARM, WEEK)
+		note = self.plan().weather_note
+		self.assertIn("5 of 7", note)
+		RS.generate(FARM, MONDAY)
+		sheet = self.sheet()
+		self.assertFalse([r for r in sheet.runs if r.section == self.section])
+		self.assertIn(f"{self.section}: {note}", sheet.summary)
+
+	def test_approve_mid_week_rebuilds_todays_sheet(self):
+		RS.generate(FARM, MONDAY)
+		self.assertIn(f"{self.section}: {RS.NOT_APPROVED}", self.sheet().summary)
+		with patch.object(WP, "_today", return_value=MONDAY):
+			out = WP.save_rows(self.plan().name, [{"shift": "_TRW - SHIFT 1", "hours": 3, "cycles": 1, "hours_per_cycle": 3}])
+			self.assertTrue(out["today_updated"])
+			out = WP.approve(self.plan().name)
+		self.assertTrue(out["today_updated"])
+		self.assertTrue(out["today_note"])
+		sheet = self.sheet()
+		self.assertNotIn(f"{self.section}: {RS.NOT_APPROVED}", sheet.summary)
+		one = [r for r in sheet.runs if r.shift == "_TRW - SHIFT 1"]
+		self.assertEqual([(r.status, round(r.planned_hours, 4)) for r in one], [("Planned", 3)])
+		for r in sheet.runs:
+			if r.section == self.section:
+				self.assertNotIn(RS.NOT_APPROVED, r.reason or "")
+
+	def test_approve_outside_its_week_leaves_todays_sheet(self):
+		with patch.object(RS, "build_sheet") as build:
+			out = WP.approve(self.plan().name)  # today is the Saturday before
+		build.assert_not_called()
+		self.assertFalse(out["today_updated"])
+
+	def test_a_run_sheet_failure_does_not_undo_the_approve(self):
+		with patch.object(WP, "_today", return_value=MONDAY), \
+		     patch.object(RS, "build_sheet", side_effect=RuntimeError("sheet broke")):
+			out = WP.approve(self.plan().name)
+		self.assertEqual(self.plan().status, "Approved")
+		self.assertFalse(out["today_updated"])
+		self.assertIn("could not", out["today_note"])

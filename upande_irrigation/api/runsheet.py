@@ -282,6 +282,9 @@ def plan_from_week(farm, date, skip_shifts=(), kept=None):
 				plan.db_set("not_approved_used", 1)
 			notes.append(f"{section}: {NOT_APPROVED}")
 			reasons.append(NOT_APPROVED)
+		if plan.weather_note:
+			# short weather plans 0 h: say why on the sheet, not only on the plan
+			notes.append(f"{section}: {plan.weather_note}")
 		prof = pump_of.get(section)
 		pump = prof["pump"] if prof else section_pump(section)
 		if prof:
@@ -351,17 +354,16 @@ def balance_flags(farm, date, rows):
 	return out
 
 
-def _balance_check(farm, date, rows):
+def _balance_check(farm, date, rows, rebuild=True):
 	"""Bring the balance up to date and write balance_flags onto the plans' rows.
 	A failure here is logged and skipped: the balance never stops the sheet.
 
 	The rebuild runs first, outside the savepoint: BA.rebuild ends with a COMMIT,
 	and a COMMIT releases every savepoint, so one taken before it would be gone
-	by the time a later failure tried to roll back to it."""
-	try:
-		_ensure_balance(farm, date)
-	except Exception:
-		frappe.log_error(title="Upande Irrigation — run sheet balance rebuild failed", message=frappe.get_traceback())
+	by the time a later failure tried to roll back to it. `rebuild=False`: the
+	caller already ran it (rebuild_balance) before taking its own savepoint."""
+	if rebuild:
+		rebuild_balance(farm, date)
 	frappe.db.savepoint(BALANCE_SAVEPOINT)
 	try:
 		plans = [p for p in _plans(farm, date)[0].values() if p]
@@ -388,44 +390,57 @@ def _balance_check(farm, date, rows):
 		frappe.log_error(title="Upande Irrigation — run sheet balance check failed", message=trace)
 
 
+def rebuild_balance(farm, date):
+	"""_ensure_balance, logged and skipped on failure. It COMMITs (BA.rebuild), so
+	run it before taking any savepoint."""
+	try:
+		_ensure_balance(farm, date)
+	except Exception:
+		frappe.log_error(title="Upande Irrigation — run sheet balance rebuild failed", message=frappe.get_traceback())
+
+
 @frappe.whitelist(methods=["POST"])
 def generate(farm=None, date=None):
 	"""Create or refresh the farm's run sheet for `date` (default today)."""
 	frappe.only_for(("System Manager", "Agriculture Manager", "Irrigation User"))
 	date = frappe.utils.getdate(date) if date else frappe.utils.getdate()
 	farms = [farm] if farm else _sheet_farms()
-	out = []
-	for f in farms:
-		name = frappe.db.get_value("Irrigation Run Sheet", {"farm": f, "date": date})
-		sheet = frappe.get_doc("Irrigation Run Sheet", name) if name else frappe.new_doc("Irrigation Run Sheet")
-		if not name:
-			sheet.farm, sheet.date, sheet.status = f, date, "Issued"
-		# A shift the operator has touched keeps ALL its rows (its remaining
-		# cycles too) and is not re-planned; its placed time is busy on its lane.
-		acted = {r.shift for r in sheet.get("runs") or [] if r.status in KEEP}
-		kept = [r for r in sheet.get("runs") or [] if r.shift in acted]
-		rows, notes = plan_from_week(f, date, skip_shifts=acted, kept=kept)
-		_balance_check(f, date, rows)
-		sheet.set("runs", [])
-		for r in kept:
-			sheet.append("runs", r.as_dict())
-		for r in rows:
-			sheet.append("runs", r)
-		planned = [r for r in rows if r["status"] == "Planned"]
-		unplaced = [r for r in rows if r["status"] == "Not placed"]
-		apply_supply_check(sheet)
-		sheet.generated_at = frappe.utils.now_datetime()
-		sheet.summary = "; ".join([
-			f"{len({r['shift'] for r in planned})} shifts in {len(planned)} cycles, "
-			f"{sum(r['planned_hours'] for r in planned):.1f} h planned",
-			*([f"{len(unplaced)} not placed ({sum(r['planned_hours'] for r in unplaced):.1f} h)"] if unplaced else []),
-			*([f"{len(kept)} already acted on kept"] if kept else []),
-			*notes,
-		])
-		sheet.save(ignore_permissions=True)
-		out.append({"farm": f, "run_sheet": sheet.name, "summary": sheet.summary})
+	out = [build_sheet(f, date) for f in farms]
 	frappe.db.commit()
 	return out
+
+
+def build_sheet(f, date, rebuild=True):
+	"""Create or refresh one farm's sheet for `date`; no commit. `rebuild=False`
+	when the caller already ran rebuild_balance (see _balance_check)."""
+	name = frappe.db.get_value("Irrigation Run Sheet", {"farm": f, "date": date})
+	sheet = frappe.get_doc("Irrigation Run Sheet", name) if name else frappe.new_doc("Irrigation Run Sheet")
+	if not name:
+		sheet.farm, sheet.date, sheet.status = f, date, "Issued"
+	# A shift the operator has touched keeps ALL its rows (its remaining
+	# cycles too) and is not re-planned; its placed time is busy on its lane.
+	acted = {r.shift for r in sheet.get("runs") or [] if r.status in KEEP}
+	kept = [r for r in sheet.get("runs") or [] if r.shift in acted]
+	rows, notes = plan_from_week(f, date, skip_shifts=acted, kept=kept)
+	_balance_check(f, date, rows, rebuild=rebuild)
+	sheet.set("runs", [])
+	for r in kept:
+		sheet.append("runs", r.as_dict())
+	for r in rows:
+		sheet.append("runs", r)
+	planned = [r for r in rows if r["status"] == "Planned"]
+	unplaced = [r for r in rows if r["status"] == "Not placed"]
+	apply_supply_check(sheet)
+	sheet.generated_at = frappe.utils.now_datetime()
+	sheet.summary = "; ".join([
+		f"{len({r['shift'] for r in planned})} shifts in {len(planned)} cycles, "
+		f"{sum(r['planned_hours'] for r in planned):.1f} h planned",
+		*([f"{len(unplaced)} not placed ({sum(r['planned_hours'] for r in unplaced):.1f} h)"] if unplaced else []),
+		*([f"{len(kept)} already acted on kept"] if kept else []),
+		*notes,
+	])
+	sheet.save(ignore_permissions=True)
+	return {"farm": f, "run_sheet": sheet.name, "summary": sheet.summary}
 
 
 def _sheet_farms():

@@ -116,3 +116,12 @@ export function reconcile(row, changed) {
 	if (hours <= 0) return { ...NONE };
 	return { hours: r4(hours), cycles, hours_per_cycle: r4(hours / cycles) };
 }
+
+/* The status line after save_rows / approve: the action, then the server's
+ * one-line note on today's run sheet (set when the plan's week holds today).
+ * A note without today_updated means the sheet could not be rebuilt: warn. */
+export function savedLine(msg, res) {
+	const note = (res && res.today_note) || "";
+	if (!note) return { msg, kind: "ok" };
+	return { msg: `${msg} ${note}`, kind: res.today_updated ? "ok" : "warn" };
+}
