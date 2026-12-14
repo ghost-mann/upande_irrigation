@@ -209,6 +209,35 @@ class TestRunSheetFromWeekPlan(NoCommit, FrappeTestCase):
 			self.assertEqual({r.pump for r in mine}, {f"{section} pump"})
 			self.assertIn(six, [frappe.utils.get_datetime(r.planned_start) for r in mine])
 
+	def _windowless_pump(self):
+		"""A section pump saved with no Run Window rows: the default window applies,
+		as for a section with no Pump Profile, not "never runs"."""
+		frappe.db.delete("Irrigation Pump Profile", {"irrigation_section": self.section})
+		frappe.get_doc({"doctype": "Irrigation Pump Profile", "farm": FARM, "pump_role": "Section pump",
+		                "irrigation_section": self.section, "pump_name": "_TRW Windowless Pump", "is_active": 1,
+		                "water_meter_multiplier": 1, "electricity_meter_multiplier": 1}).insert(ignore_permissions=True)
+
+	def test_pump_without_run_windows_plans_the_week_in_the_default_window(self):
+		self._windowless_pump()
+		WP.generate(FARM, WEEK, force=1)
+		plan = self.plan()
+		self.assertEqual(plan.capacity_hours, plan.lanes * 7 * 12)
+		placed = [c for c in plan.cycles if c.status == "Planned"]
+		self.assertTrue(placed)
+		self.assertEqual(frappe.utils.get_datetime(placed[0].planned_start), D(2026, 12, 7, 6))
+
+	def test_pump_without_run_windows_runs_today_in_the_default_window(self):
+		self._windowless_pump()
+		WP.generate(FARM, WEEK, force=1)
+		self.approve_all()
+		RS.generate(FARM, MONDAY)
+		runs = [r for r in self.sheet().runs if r.section == self.section]
+		planned = [r for r in runs if r.status == "Planned"]
+		self.assertTrue(planned)
+		self.assertEqual({r.pump for r in planned}, {"_TRW Windowless Pump"})
+		self.assertIn(D(2026, 12, 7, 6), [frappe.utils.get_datetime(r.planned_start) for r in planned])
+		self.assertIn("no run window on the pump — default run window", planned[0].reason)
+
 	def test_a_commit_inside_the_balance_rebuild_cannot_break_the_cron(self):
 		"""BA.rebuild ends with a COMMIT, which releases every savepoint. A real
 		COMMIT here would persist this class's fixtures to the site, so the

@@ -67,13 +67,19 @@ def _pump_profiles(farm):
 def pumps(farm):
 	"""{section warehouse: {pump, flow, windows(rows), rest_dates, source}} from the
 	farm's section pumps. A blank role is a section pump; a blank source, Reservoir.
-	A profile with no pump name is "<section> pump", like a section with no profile."""
-	out = {}
+	A profile with no pump name is "<section> pump", like a section with no profile.
+	A profile with no Run Window rows runs in the default window (default_window
+	True), like a section with no profile: no rows never means "never runs"."""
+	out, cfg = {}, None
 	for p in _pump_profiles(farm):
 		if p.pump_role == INTAKE or not p.irrigation_section:
 			continue
+		windows = p.windows
+		if not windows:
+			cfg = cfg or _settings()
+			windows = _default_window(cfg)
 		out[p.irrigation_section] = {"pump": section_pump(p.irrigation_section, p.pump_name), "flow": float(p.pump_flow_rate_m3_per_hr or 0),
-		                             "windows": p.windows, "rest_dates": p.rest_dates or "",
+		                             "windows": windows, "default_window": not p.windows, "rest_dates": p.rest_dates or "",
 		                             "source": p.water_source or "Reservoir"}
 	return out
 
@@ -141,6 +147,8 @@ def plan(farm, date, skip_shifts=()):
 		if prof:
 			pump = prof["pump"]
 			windows[pump] = R.windows_for_date(date, prof["windows"], prof["rest_dates"])
+			if prof.get("default_window"):
+				reasons.append(NO_PUMP_WINDOW)
 			flow = sum(float(m.get("block_flow_m3_hr") or 0) for m in mine)
 			if prof["flow"] and flow > prof["flow"]:
 				reasons.append(f"shift emitter flow {flow:.0f} m³/h exceeds the pump's {prof['flow']:.0f} m³/h")
@@ -199,6 +207,9 @@ def apply_supply_check(sheet):
 	sheet.reservoir_draw_m3 = check["draw_m3"]
 	sheet.reservoir_refill_m3 = check["refill_m3"] or 0  # Float is NOT NULL; the note says "not checked"
 	sheet.supply_warning = check["warning"] or check["note"]
+
+
+NO_PUMP_WINDOW = "no run window on the pump — default run window"
 
 
 def _default_window(cfg):
@@ -289,6 +300,8 @@ def plan_from_week(farm, date, skip_shifts=(), kept=None):
 		pump = prof["pump"] if prof else section_pump(section)
 		if prof:
 			windows = R.windows_for_date(date, prof["windows"], prof["rest_dates"])
+			if prof.get("default_window"):
+				reasons.append(NO_PUMP_WINDOW)
 		else:
 			windows = R.windows_for_date(date, _default_window(cfg))
 			reasons.append("no Pump Profile for this section — default run window")

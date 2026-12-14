@@ -146,6 +146,17 @@ class TestFlowFetch(NoCommit, FrappeTestCase):
 		).insert(ignore_permissions=True)
 		self.assertTrue(self.section(self.data(), sec)["pump"]["scheduled"])
 
+	def test_pump_without_run_windows_shows_the_default_window(self):
+		sec = make_warehouse("_Test FL 65HA_SECTION", is_group=1, farm=FARM)
+		blk = make_warehouse("_FL BONDENI BLK 1", parent=sec, farm=FARM)
+		frappe.get_doc({"doctype": "Irrigation Block Profile", "block": blk, "area_ha": 2, "tree_count": 500}).insert(ignore_permissions=True)
+		frappe.get_doc({"doctype": "Irrigation Pump Profile", "farm": FARM, "irrigation_section": sec,
+		                "pump_name": "_FL Windowless Pump"}).insert(ignore_permissions=True)
+		s = frappe.get_cached_doc("Irrigation Settings")
+		hhmm = lambda t: frappe.utils.get_time(str(t)).strftime("%H:%M")  # noqa: E731
+		want = [[hhmm(s.default_window_start), hhmm(s.default_window_end)]]
+		self.assertEqual(self.section(self.data(), sec)["pump"]["windows_today"], want)
+
 	def test_latest_balance_is_one_row_per_block(self):
 		frappe.get_doc({"doctype": "Irrigation Block Balance", "block": self.b[0], "farm": FARM,
 		                "date": frappe.utils.add_days(frappe.utils.today(), -30), "depletion_mm": 5, "raw_mm": 38}).insert(ignore_permissions=True)

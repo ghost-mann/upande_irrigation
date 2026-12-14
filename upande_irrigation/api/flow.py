@@ -256,6 +256,13 @@ def fetch(farm=None):
 	                        "parent": ["in", [p.name for p in pumps] or [""]]},
 	                        fields=["parent", "day", "start_time", "end_time"], order_by="idx asc", limit_page_length=0):
 		win_rows.setdefault(w.parent, []).append(w)
+	# a section pump with no Run Window rows runs in the default window, as the run sheet plans it
+	from upande_irrigation.api import runsheet as RS
+	default_rows = None
+	for p in pumps:
+		if p.pump_role != INTAKE and p.irrigation_section and not win_rows.get(p.name):
+			default_rows = default_rows or RS._default_window(RS._settings())
+			win_rows[p.name] = default_rows
 	windows = {p.name: R.windows_for_date(today, win_rows.get(p.name, []), p.rest_dates) for p in pumps}
 	section_pump = {p.irrigation_section: p for p in pumps if p.pump_role != INTAKE and p.irrigation_section}
 	intake = next((p for p in pumps if p.pump_role == INTAKE), None)
