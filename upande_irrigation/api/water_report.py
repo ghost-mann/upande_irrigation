@@ -424,7 +424,7 @@ def render(d):
 		H.append(
 			_body(
 				'<div style="font-size:11px;color:{};background:{};padding:8px 10px;border-radius:10px;margin-top:8px">'
-				"<b>{} block(s) sit in two shifts</b> and get both shifts' water: {}.</div>".format(
+				"<b>{} block(s) appear in two shifts</b>, most likely split across two valves: {}. If a shift waters the whole block rather than its part, that block gets water twice.</div>".format(
 					WARN,
 					F_WARN,
 					len(d["twice"]),
