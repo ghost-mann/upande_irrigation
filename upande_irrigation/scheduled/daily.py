@@ -87,6 +87,13 @@ def maybe_run():
 	today = str(now.date())
 	if frappe.cache.get_value(GUARD_KEY) == today:
 		return
+	# The cache guard alone is not enough: a full cache clear during the day
+	# (saving a Server Script, System Settings, a DocType) drops it, and the next
+	# tick rebuilt the morning sheet after the run window had closed, turning
+	# every cycle into "Not placed". A sheet already made today stands.
+	if frappe.db.exists("Irrigation Run Sheet", {"date": today}):
+		frappe.cache.set_value(GUARD_KEY, today, expires_in_sec=86400)
+		return
 	try:
 		from upande_irrigation.api.runsheet import generate
 

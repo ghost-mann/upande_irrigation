@@ -122,3 +122,41 @@ class TestWeeklySchedule(NoCommit, FrappeTestCase):
 		with patch.object(frappe, "log_error") as le:
 			self.assertEqual(daily.maybe_weekly(D(2026, 12, 5, 6)), "idle")
 		self.assertTrue(le.called)
+
+
+class TestMorningSheetGuard(NoCommit, FrappeTestCase):
+	"""A cleared cache must not rebuild the day's sheet after the window closed."""
+
+	NOW = D(2026, 12, 17, 20)
+
+	def setUp(self):
+		frappe.db.savepoint("tmg")
+		frappe.cache.delete_value(daily.GUARD_KEY)
+		for k, v in (("enabled", 1), ("auto_run_enabled", 1), ("run_hour", 6), ("run_day_of_week", "Saturday")):
+			frappe.db.set_single_value("Irrigation Scheduler", k, v)
+		frappe.clear_document_cache("Irrigation Scheduler", "Irrigation Scheduler")
+		frappe.db.delete("Irrigation Run Sheet", {"date": self.NOW.date()})
+
+	def tearDown(self):
+		frappe.cache.delete_value(daily.GUARD_KEY)
+		frappe.db.rollback(save_point="tmg")
+		frappe.clear_document_cache("Irrigation Scheduler", "Irrigation Scheduler")
+
+	def tick(self):
+		with patch.object(daily, "maybe_weekly"), \
+		     patch.object(frappe.utils, "now_datetime", return_value=self.NOW), \
+		     patch("upande_irrigation.api.runsheet.generate") as morning:
+			daily.maybe_run()
+		return morning
+
+	def test_existing_sheet_is_not_rebuilt_when_cache_was_cleared(self):
+		doc = frappe.new_doc("Irrigation Run Sheet")
+		doc.update({"farm": "_Test MG Farm", "date": self.NOW.date(), "status": "Issued"})
+		doc.flags.ignore_mandatory = doc.flags.ignore_links = doc.flags.ignore_validate = True
+		doc.insert(ignore_permissions=True)
+		self.assertFalse(self.tick().called)
+		self.assertEqual(frappe.cache.get_value(daily.GUARD_KEY), str(self.NOW.date()))
+
+	def test_no_sheet_yet_is_generated(self):
+		self.assertTrue(self.tick().called)
+
