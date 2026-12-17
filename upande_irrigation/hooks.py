@@ -197,6 +197,10 @@ scheduler_events = {
 	"hourly": [
 		"upande_irrigation.scheduled.daily.maybe_run",
 	],
+	"cron": {
+		# Weekly water-requirements email (Irrigation Settings → Weekly water report).
+		"0 6 * * 1": ["upande_irrigation.api.water_report.send_weekly"],
+	},
 }
 
 # Fixtures consolidated below near end of file.

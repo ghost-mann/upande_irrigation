@@ -2821,6 +2821,36 @@
    "fieldtype": "Table",
    "label": "Expected rainfall (mm/day)",
    "options": "Irrigation Expected Rainfall"
+  },
+  {
+   "fieldname": "water_report_section",
+   "fieldtype": "Section Break",
+   "label": "Weekly water report",
+   "description": "Monday 06:00 email of the week's water requirement per section, worked out as in the scheduling sheet."
+  },
+  {
+   "fieldname": "send_water_report",
+   "fieldtype": "Check",
+   "label": "Send the weekly water report",
+   "default": "0"
+  },
+  {
+   "fieldname": "water_report_sender",
+   "fieldtype": "Data",
+   "options": "Email",
+   "label": "Send from",
+   "description": "An outgoing Email Account's address. Blank uses the default outgoing account."
+  },
+  {
+   "fieldname": "water_report_column",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "water_report_recipients",
+   "fieldtype": "Small Text",
+   "label": "Recipients",
+   "description": "One email address per line.",
+   "mandatory_depends_on": "send_water_report"
   }
  ],
  "force_re_route_to_default_view": 0,
@@ -2842,7 +2872,7 @@
  "make_attachments_public": 0,
  "max_attachments": 0,
  "migration_hash": "9d4e1fc30cc51dacfe300058d755c2ca",
- "modified": "2026-10-15 09:00:00.000000",
+ "modified": "2026-12-17 21:30:00.000000",
  "module": "Upande Irrigation",
  "name": "Irrigation Settings",
  "naming_rule": "",
