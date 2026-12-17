@@ -113,11 +113,11 @@ class TestDemand(FrappeTestCase):
 		self.assertGreater(out["required_hours"], 0.0)
 		self.assertEqual(out["no_irrigation_reason"], "")
 
-	def test_required_hours_divide_by_rate_and_coverage(self):
+	def test_required_hours_divide_by_rate_times_coverage(self):
 		agg = D.aggregate(_readings(7, rainfall=0.0, et_crop=4.0))
 		out = D.demand(agg, carried_mm=0.0, settings=SETTINGS)
-		# 28 × 0.65 = 18.2 mm; 18.2 / 2.8 / 0.70 = 9.2857 h
-		self.assertAlmostEqual(out["required_hours"], 9.2857, places=3)
+		# 28 × 0.65 = 18.2 mm; 18.2 / 2.8 × 0.70 = 4.55 h (the sheet's Hrs/Wk)
+		self.assertAlmostEqual(out["required_hours"], 4.55, places=3)
 
 	def test_a_zero_rate_cannot_divide_and_yields_no_hours(self):
 		agg = D.aggregate(_readings(7, et_crop=4.0))

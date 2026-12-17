@@ -23,7 +23,7 @@ D = datetime.datetime
 
 
 def _hours(deficit=19.76):
-	return deficit / (2.34 * 0.59)
+	return deficit / 2.34 * 0.59
 
 
 class TestWeekPlanApi(NoCommit, FrappeTestCase):
@@ -92,11 +92,11 @@ class TestWeekPlanApi(NoCommit, FrappeTestCase):
 		for r in p.rows:
 			self.assertAlmostEqual(r.computed_hours, _hours(), places=2)
 			self.assertAlmostEqual(r.hours, r.computed_hours, places=4)
-			self.assertEqual(r.cycles, 3)
+			self.assertEqual(r.cycles, 1)
 			self.assertFalse(r.edited)
 		self.assertAlmostEqual(p.planned_hours, 3 * _hours(), places=2)
 		placed = [c for c in p.cycles if c.status == "Planned"]
-		self.assertEqual(len(placed), 9)
+		self.assertEqual(len(placed), 3)
 		for c in placed:
 			start = frappe.utils.get_datetime(c.planned_start)
 			self.assertGreaterEqual(start, D(2026, 12, 7, 6))
@@ -205,7 +205,7 @@ class TestWeekPlanApi(NoCommit, FrappeTestCase):
 		WP.generate(FARM, WEEK)
 		name = self.plan().name
 		WP.save_rows(name, [{"shift": "_TWP - SHIFT 2", "hours": 4, "cycles": 1, "hours_per_cycle": 4},
-		                    {"shift": "_TWP - SHIFT 3", "hours": _hours(), "cycles": 3, "hours_per_cycle": round(_hours() / 3, 4)}])
+		                    {"shift": "_TWP - SHIFT 3", "hours": _hours(), "cycles": 1, "hours_per_cycle": round(_hours(), 4)}])
 		p = self.plan()
 		self.assertEqual([r.edited for r in p.rows], [0, 1, 0])
 		mine = [c for c in p.cycles if c.shift == "_TWP - SHIFT 2"]
@@ -226,10 +226,10 @@ class TestWeekPlanApi(NoCommit, FrappeTestCase):
 		for r in p.rows[1:]:
 			self.assertAlmostEqual(r.computed_hours, half, places=2)
 			self.assertAlmostEqual(r.hours, half, places=2)
-			self.assertEqual(r.cycles, 2)
-			self.assertAlmostEqual(r.hours_per_cycle, half / 2, places=3)
+			self.assertEqual(r.cycles, 1)
+			self.assertAlmostEqual(r.hours_per_cycle, half, places=3)
 			self.assertFalse(r.edited)
-			self.assertEqual(len([c for c in p.cycles if c.shift == r.shift]), 2)
+			self.assertEqual(len([c for c in p.cycles if c.shift == r.shift]), 1)
 		self.assertAlmostEqual(p.deficit_mm, 30.4 * 0.65 * 0.5, places=3)
 		self.assertAlmostEqual(p.planned_hours, 10 + 2 * half, places=2)
 

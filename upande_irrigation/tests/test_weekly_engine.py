@@ -45,11 +45,17 @@ class TestMeasuredWeek(FrappeTestCase):
 class TestShiftPlan(FrappeTestCase):
 	AGG = {"days": 7, "et_crop_mm": 25.7, "rainfall_mm": 4.6}
 
-	def test_week_50_hours_whole_block_rate(self):
+	def test_week_50_hours_match_sheet_70_65_54_tab(self):
+		# '70,65& 54 HA- 2026 SEASON' row 62 (7 Dec): G 12.105 mm, N 3.0521 h
 		p = W.shift_plan(self.AGG, 2.34, 59, 100, SETTINGS)
 		self.assertAlmostEqual(p["deficit_mm"], 12.105, places=3)
-		self.assertAlmostEqual(p["computed_hours"], 12.105 / (2.34 * 0.59), places=3)
-		self.assertEqual(p["cycles"], 2)
+		self.assertAlmostEqual(p["computed_hours"], 3.0521, places=3)
+		self.assertEqual(p["cycles"], 1)
+
+	def test_week_50_hours_match_sheet_23ha_tab(self):
+		# '23HA-2026 SEASON' row 62 (7 Dec): rain 5, G 11.705 mm, N 3.9279 h, no coverage
+		p = W.shift_plan({**self.AGG, "rainfall_mm": 5.0}, 2.98, 100, 100, SETTINGS)
+		self.assertAlmostEqual(p["computed_hours"], 3.9279, places=3)
 
 	def test_stage_pct_scales_demand(self):
 		p = W.shift_plan(self.AGG, 2.34, 59, 50, SETTINGS)

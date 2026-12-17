@@ -3,7 +3,7 @@
 generate(farm, week_start):
   per section with active shifts, measure the Saturday–Friday before week_start
   (engine/weekly.measured_week), size every shift with the sheet's formula
-  (hours = deficit ÷ (mm/h × coverage/100), deficit = max(0, Σ ET crop × kc ×
+  (hours = deficit ÷ mm/h × coverage/100, deficit = max(0, Σ ET crop × kc ×
   stage % − Σ rain)) and write a Draft. A Draft is refreshed in place; a row the
   manager edited keeps its hours / cycles / hours per cycle (only its
   computed_hours moves). An Approved plan is never refreshed.
@@ -34,6 +34,7 @@ MANAGERS = ("System Manager", "Agriculture Manager")
 READERS = (*MANAGERS, "Irrigation User")
 NO_STAGE = "no season stage set — 100 % assumed"
 EPS = 1e-3
+RUN_PRECISION_H = 0.01  # Irrigation Run.planned_hours precision
 
 
 def _today():
@@ -476,7 +477,9 @@ def today_requests(plan, on, counted):
 	out = []
 	for r in plan.rows:
 		remaining = round(float(r.hours or 0) - float(counted.get(r.shift) or 0) - later.get(r.shift, 0.0), 4)
-		if remaining <= EPS:
+		# Runs keep hours to 2 places, so a finished shift can leave a few
+		# thousandths of an hour behind; less than one run's precision is done.
+		if remaining < RUN_PRECISION_H:
 			continue
 		size = float(r.hours_per_cycle or 0) or remaining
 		cycles = max(1, math.ceil(remaining / size - EPS))

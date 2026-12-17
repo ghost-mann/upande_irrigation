@@ -21,7 +21,8 @@ STAGE = "Irrigation Season Stage"
 
 # prefix -> (application_rate_mm_hr, irrigation_coverage), from the irrigation sheet.
 # v15 stored zeros on every row; these replace them.
-RATES = {"23HA": (2.98, 59), "56HA": (2.34, 59), "65HA": (2.34, 59), "70HA": (2.34, 59)}
+# The 23 HA tab leaves coverage out of its hours, so its shifts carry 100 %.
+RATES = {"23HA": (2.98, 100), "56HA": (2.34, 59), "65HA": (2.34, 59), "70HA": (2.34, 59)}
 
 STAGE_NAME = "Flowering → fruit expansion"
 STAGE_PCT = 100

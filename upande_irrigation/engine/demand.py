@@ -9,7 +9,11 @@ The agronomic formulas are unchanged from the original Server Script:
     et_crop    = et_pan × pan_to_crop_coefficient             [Weather Reading]
     clean_et   = Σ et_crop × et_crop_coefficient              [here]
     deficit    = max(0, clean_et − Σ rainfall)                [here]
-    hours      = deficit ÷ mm_hr ÷ (coverage ÷ 100)           [here]
+    hours      = deficit ÷ mm_hr × (coverage ÷ 100)           [here]
+
+Hours multiply by coverage, as the Lokitela scheduling sheet does (Hrs/Wk =
+deficit / mm/Hr × coverage). The 23 HA tab leaves coverage out; its shifts carry
+100 % coverage so the same rule gives its figures.
 """
 
 import datetime
@@ -90,7 +94,7 @@ def demand(agg, carried_mm, settings):
 	if total <= 0 or mm_hr <= 0 or coverage <= 0:
 		required = 0.0
 	else:
-		required = total / mm_hr / (coverage / 100.0)
+		required = total / mm_hr * (coverage / 100.0)
 
 	reason = ""
 	if week_deficit <= 0 and carried <= 0:
