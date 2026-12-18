@@ -265,7 +265,7 @@ ${pagehead(
 			farms
 				.map(
 					(f) => `<div class="card">
-	<div class="card__head"><h3>${icon("calendar")}${charts.esc(f.farm)} — next 7 days</h3><span class="meta">assumes no rain and that each due run refills the shift's driest block</span></div>
+	<div class="card__head"><h3>${icon("calendar")}${charts.esc(f.farm)} — next 7 days</h3><span class="meta">hours from today's run sheet, then the week plan · % = soil water used (balance)</span></div>
 	${f.shifts.length ? "" : '<div class="empty">No shifts are mapped to this farm\'s blocks yet — set them on Irrigation Scheduler.</div>'}
 	<div class="tablewrap scroll"${f.shifts.length ? "" : " hidden"}><table class="table wk-table">
 		<thead><tr><th>Shift</th>${f.days.map((d) => `<th class="num">${dayLabel(d)}</th>`).join("")}</tr></thead>
@@ -284,7 +284,7 @@ ${pagehead(
 			${f.shifts
 				.map(
 					(s) => `<tr><td><b>${charts.esc(s.shift)}</b><div class="list__meta">${charts.esc(s.pump)}</div></td>${s.cells
-						.map((c) => (c.due ? `<td class="num"><span class="wk-due">${charts.fmtNum(c.hours, 1)} h</span></td>` : `<td class="num wk-dry">${Math.round(c.depletion_pct)}%</td>`))
+						.map((c) => (c.due ? `<td class="num"><span class="wk-due">${charts.fmtNum(c.hours, 1)} h</span></td>` : c.source === "no plan" ? `<td class="num wk-dry" title="This week has no plan yet (drafted on Saturday)">no plan</td>` : `<td class="num wk-dry">${Math.round(c.depletion_pct)}%</td>`))
 						.join("")}</tr>`
 				)
 				.join("")}

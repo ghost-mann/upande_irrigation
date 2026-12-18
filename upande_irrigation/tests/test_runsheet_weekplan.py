@@ -322,3 +322,35 @@ class TestRunSheetFromWeekPlan(NoCommit, FrappeTestCase):
 		self.assertEqual(self.plan().status, "Approved")
 		self.assertFalse(out["today_updated"])
 		self.assertIn("could not", out["today_note"])
+
+	# runsheet.week shows what will be dispatched, not the balance forecast
+
+	def _cells(self, out, shift):
+		f = next(x for x in out["farms"] if x["farm"] == FARM)
+		return {c["date"]: c for c in next(s for s in f["shifts"] if s["shift"] == shift)["cells"]}
+
+	def test_today_from_sheet_then_plan_then_no_plan(self):
+		self.approve_all()
+		RS.generate(FARM, MONDAY)
+		shift = "_TRW - SHIFT 1"
+		sheet = {r.shift: 0.0 for r in self.sheet().runs}
+		for r in self.sheet().runs:
+			if r.status == "Planned":
+				sheet[r.shift] = sheet.get(r.shift, 0.0) + float(r.planned_hours)
+		out = RS.week(FARM, MONDAY)
+		cells = self._cells(out, shift)
+		self.assertAlmostEqual(cells[str(MONDAY)]["hours"], round(sheet.get(shift, 0.0), 2), places=2)
+		self.assertEqual(cells[str(MONDAY)]["source"], "plan")
+		plan = self.plan()
+		tue = str(MONDAY + datetime.timedelta(days=1))
+		want = sum(float(c.planned_hours) for c in plan.cycles if c.shift == shift and c.status == "Planned"
+		           and str(frappe.utils.get_datetime(c.planned_start).date()) == tue)
+		self.assertAlmostEqual(cells[tue]["hours"], round(want, 2), places=2)
+		total = sum(c["hours"] for c in cells.values())
+		self.assertLessEqual(total, float(next(r.hours for r in plan.rows if r.shift == shift)) + 0.01)
+
+	def test_days_in_an_undrafted_week_say_no_plan(self):
+		out = RS.week(FARM, MONDAY + datetime.timedelta(days=4))
+		cells = self._cells(out, "_TRW - SHIFT 1")
+		nxt = str(MONDAY + datetime.timedelta(days=7))
+		self.assertEqual((cells[nxt]["source"], cells[nxt]["hours"], cells[nxt]["due"]), ("no plan", 0.0, False))

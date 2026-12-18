@@ -130,7 +130,15 @@ class TestRunSheet(NoCommit, FrappeTestCase):
 		self.assertTrue(t["runs"][0]["blocks"])
 		w = RS.week(FARM, DAY)["farms"][0]
 		self.assertEqual(len(w["days"]), 7)
-		self.assertTrue(any(c["due"] for s in w["shifts"] for c in s["cells"]))
+		# today's cells are today's run sheet (not the balance forecast)
+		sheet = {}
+		for r in t["runs"]:
+			if r["status"] in ("Planned", "Running", "Done", "Partial"):
+				sheet[r["shift"]] = sheet.get(r["shift"], 0.0) + float(r["planned_hours"])
+		for s in w["shifts"]:
+			c = s["cells"][0]
+			self.assertEqual(c["source"], "plan")
+			self.assertAlmostEqual(c["hours"], round(sheet.get(s["shift"], 0.0), 2), places=2)
 		self.assertEqual(w["capacity"]["_TRS Pump"][DAY], 8.0)
 
 	def test_no_intake_means_supply_not_checked(self):

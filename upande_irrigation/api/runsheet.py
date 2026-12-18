@@ -543,10 +543,44 @@ def today(farm=None, date=None):
 	return {"date": str(date), "sheets": out}
 
 
+def _planned_hours(f, days, today_rows):
+	"""{(shift, date): hours} from what the planner will actually dispatch:
+	today's run sheet for `days[0]`, each section's week plan preview for later
+	days. A day whose week has no plan yet is absent from `covered`."""
+	from upande_irrigation.api import weekplan as WP
+
+	hours, covered = {}, set()
+	plans = {}
+	for name in frappe.get_all("Irrigation Week Plan", filters={"farm": f, "week_start": ["between", [
+			frappe.utils.add_days(days[0], -6), days[-1]]]}, pluck="name"):
+		doc = frappe.get_doc(WP.PLAN, name)
+		plans[(doc.section, str(doc.week_start))] = doc
+	for i, d in enumerate(days):
+		dd = frappe.utils.getdate(d)
+		monday = str(dd - datetime.timedelta(days=dd.weekday()))
+		for (section, wk), doc in plans.items():
+			if wk != monday:
+				continue
+			covered.add((section, d))
+			if i == 0 and today_rows is not None:
+				continue
+			for c in doc.cycles or []:
+				if c.status == "Planned" and c.planned_start and str(frappe.utils.get_datetime(c.planned_start).date()) == d:
+					hours[(c.shift, d)] = hours.get((c.shift, d), 0.0) + float(c.planned_hours or 0)
+	if today_rows is not None:
+		for r in today_rows:
+			if r.get("status") in ("Planned", "Running", "Done", "Partial"):
+				covered.add((r.get("section"), days[0]))
+				hours[(r["shift"], days[0])] = hours.get((r["shift"], days[0]), 0.0) + float(r.get("planned_hours") or 0)
+	return hours, covered
+
+
 @frappe.whitelist()
 def week(farm=None, date=None):
-	"""7-day outlook per shift: the day(s) it comes due and the hours, assuming no
-	rain and that each due run refills the driest block — plus pump load per day."""
+	"""7-day outlook per shift: the hours the planner will run each day — today's
+	run sheet, then the section's week plan — plus pump load per day. Each cell
+	keeps the block water balance's depletion % for reference; `source` says
+	where its hours came from ("plan", or "no plan" before the week is drafted)."""
 	date = frappe.utils.getdate(date) if date else frappe.utils.getdate()
 	farms = [farm] if farm else _balance_farms()
 	members = BA.shift_members()
@@ -556,6 +590,8 @@ def week(farm=None, date=None):
 	for f in farms:
 		st = BA.state(f, as_of=date)
 		pump_of = pumps(f)
+		sheet, today_rows = _sheet_rows(f, date)
+		planned, covered = _planned_hours(f, days, today_rows if sheet else None)
 		shifts = []
 		load = {}
 		for shift, blocks in sorted(members.items()):
@@ -580,6 +616,14 @@ def week(farm=None, date=None):
 				cells.append({"date": days[k], "due": bool(due), "hours": round(hours, 1),
 				              "depletion_pct": round(100 * ds[worst["block"]] / worst["taw_mm"], 0) if worst["taw_mm"] else 0})
 			section = mine[0]["section"]
+			# Hours come from the plan, not the balance forecast: the balance
+			# refills the driest block (≈12 h) where the plan runs the sheet's hours.
+			for c in cells:
+				if (section, c["date"]) in covered:
+					h = round(planned.get((shift, c["date"]), 0.0), 2)
+					c.update(hours=h, due=h > 0, source="plan")
+				else:
+					c.update(hours=0.0, due=False, source="no plan")
 			pump = (pump_of.get(section) or {}).get("pump") or section_pump(section)
 			for c in cells:
 				load.setdefault(pump, {}).setdefault(c["date"], 0.0)
